@@ -1,0 +1,9 @@
+# Keep in sync with the reviewed curl base used by Dockerfile.probe.
+FROM curlimages/curl:8.16.0
+
+USER 100:101
+ENV HOME=/tmp
+WORKDIR /tmp
+
+ENTRYPOINT []
+CMD ["/bin/sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"]

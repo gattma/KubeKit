@@ -1,0 +1,30 @@
+# Apply only in the target test namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: topology-default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: topology-allow-source
+spec:
+  podSelector:
+    matchLabels:
+      app: cm-target
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              connection-master-topology-source: "true"
+          podSelector:
+            matchLabels:
+              app: cm-target
+      ports:
+        - protocol: TCP
+          port: 8080

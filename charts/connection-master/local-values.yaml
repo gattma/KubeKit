@@ -1,0 +1,26 @@
+allowedNamespaces:
+  - network-demo-a
+  - network-demo-b
+  - demo
+
+sealedSecrets:
+  enabled: true
+  operatorNamespace: "kube-system"
+
+auth:
+  existingSecret: "kubekit-auth"
+  # Explicitly opt in for local HTTP port-forward access.
+  allowInsecureHttp: true
+
+debugPods:
+  enabled: true
+  maxLifetimeSeconds: 7200
+  cleanupAfterSeconds: 300
+  # Secrets must already exist in every target namespace.
+  imagePullSecrets: []
+  images:
+    - id: curl-debug
+      displayName: curl Debug
+      description: Shell mit curl für HTTP-/HTTPS-Diagnosen
+      image: ghcr.io/gattma/connection-master-debug-curl:0.5.0
+      shell: ["/bin/sh"]

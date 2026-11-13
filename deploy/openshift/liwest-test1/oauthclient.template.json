@@ -1,0 +1,15 @@
+{
+  "apiVersion": "oauth.openshift.io/v1",
+  "kind": "OAuthClient",
+  "metadata": {
+    "name": "kubekit-liwest-debugging",
+    "labels": {
+      "app.kubernetes.io/name": "connection-master",
+      "app.kubernetes.io/instance": "kubekit"
+    }
+  },
+  "redirectURIs": [
+    "https://kubekit-liwest-debugging.apps.c-liwest-test1.ocp.liwest.at/api/auth/openshift/callback"
+  ],
+  "grantMethod": "prompt"
+}

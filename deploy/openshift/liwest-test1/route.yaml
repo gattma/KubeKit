@@ -1,0 +1,18 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: kubekit
+  namespace: liwest-debugging
+  labels:
+    app.kubernetes.io/name: connection-master
+    app.kubernetes.io/instance: kubekit
+spec:
+  host: kubekit-liwest-debugging.apps.c-liwest-test1.ocp.liwest.at
+  to:
+    kind: Service
+    name: kubekit
+  port:
+    targetPort: http
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

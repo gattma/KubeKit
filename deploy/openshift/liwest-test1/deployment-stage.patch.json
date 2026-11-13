@@ -1,0 +1,60 @@
+{
+  "spec": {
+    "template": {
+      "spec": {
+        "containers": [
+          {
+            "name": "server",
+            "env": [
+              {
+                "name": "AUTH_ALLOW_INSECURE_HTTP",
+                "value": "false"
+              },
+              {
+                "name": "AUTH_OPENSHIFT_ENABLED",
+                "value": "false"
+              },
+              {
+                "name": "AUTH_OPENSHIFT_PUBLIC_URL",
+                "value": "https://kubekit-liwest-debugging.apps.c-liwest-test1.ocp.liwest.at"
+              },
+              {
+                "name": "AUTH_OPENSHIFT_OAUTH_URL",
+                "value": "https://oauth-openshift.apps.c-liwest-test1.ocp.liwest.at"
+              },
+              {
+                "name": "AUTH_OPENSHIFT_CLIENT_ID",
+                "value": "kubekit-liwest-debugging"
+              },
+              {
+                "name": "AUTH_OPENSHIFT_PKCE",
+                "value": "true"
+              }
+            ],
+            "volumeMounts": [
+              {
+                "name": "openshift-auth",
+                "mountPath": "/etc/kubekit/openshift",
+                "readOnly": true
+              }
+            ]
+          }
+        ],
+        "volumes": [
+          {
+            "name": "openshift-auth",
+            "secret": {
+              "secretName": "kubekit-openshift",
+              "items": [
+                {
+                  "key": "clientSecret",
+                  "path": "clientSecret"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

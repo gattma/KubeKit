@@ -1,0 +1,51 @@
+image:
+  repository: connection-master
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+# Existing namespaces; the chart does not create them.
+allowedNamespaces: []
+curlImage: connection-master-probe:0.1.0
+clusterDomain: cluster.local
+debugPods:
+  enabled: false
+  maxLifetimeSeconds: 7200
+  cleanupAfterSeconds: 300
+  # Secrets must already exist in every target namespace.
+  imagePullSecrets: []
+  images: []
+  # - id: curl-debug
+  #   displayName: curl Debug
+  #   description: Shell with curl for HTTP/HTTPS diagnostics
+  #   image: registry.example.org/tools/kubekit-debug-curl:0.1.0
+  #   shell: ["/bin/sh"]
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Exposes controller private keys to trusted local administrators on demand.
+sealedSecrets:
+  enabled: false
+  operatorNamespace: ""
+
+# Required existing Secret with username and passwordHash (bcrypt) keys.
+auth:
+  existingSecret: ""
+  # Explicitly opt in for local HTTP port-forward access.
+  allowInsecureHttp: false
+  openshift:
+    enabled: false
+    publicURL: ""
+    oauthURL: ""
+    clientID: ""
+    existingSecret: ""
+    clientSecretKey: clientSecret
+    allowedGroups: []
+    # Enable only after verifying S256 support on the target OpenShift version.
+    pkce: false
+    caSecret: ""
+    caKey: ca.crt
