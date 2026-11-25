@@ -15,10 +15,19 @@ import {
 } from "@codemirror/commands";
 import {
   syntaxHighlighting,
-  defaultHighlightStyle,
+  HighlightStyle,
   indentOnInput,
 } from "@codemirror/language";
 import { yaml } from "@codemirror/lang-yaml";
+import { tags } from "@lezer/highlight";
+
+const yamlHighlighting = HighlightStyle.define([
+  { tag: tags.definition(tags.propertyName), color: "var(--accent-hover)" },
+  { tag: tags.string, color: "var(--warning)" },
+  { tag: [tags.keyword, tags.typeName, tags.labelName], color: "var(--unknown)" },
+  { tag: [tags.comment, tags.meta], color: "var(--muted)" },
+  { tag: tags.invalid, color: "var(--danger)" },
+]);
 
 type Props = {
   value: string;
@@ -53,7 +62,7 @@ export function YAMLEditor({
           highlightActiveLine(),
           yaml(),
           indentOnInput(),
-          syntaxHighlighting(defaultHighlightStyle),
+          syntaxHighlighting(yamlHighlighting),
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           access.current.of([

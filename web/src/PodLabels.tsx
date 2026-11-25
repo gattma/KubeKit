@@ -85,7 +85,7 @@ export function PodLabels({
   }
   return (
     <details
-      className="probe-labels"
+      className="probe-labels form-layout"
       open={opened}
       onToggle={(e) => setOpened(e.currentTarget.open)}
     >
@@ -194,9 +194,9 @@ export function PodLabels({
       )}
       <div className="probe-label-rows">
         {rows.map((row, index) => (
-          <div className="probe-label-row" key={row.id}>
+          <div className="form-row" key={row.id}>
             <label>
-              Schlüssel
+              <span>Schlüssel</span>
               <input
                 aria-label={`Label-Schlüssel ${index + 1}`}
                 value={row.key}
@@ -207,7 +207,7 @@ export function PodLabels({
               />
             </label>
             <label>
-              Wert
+              <span>Wert</span>
               <input
                 aria-label={`Label-Wert ${index + 1}`}
                 value={row.value}

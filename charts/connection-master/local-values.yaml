@@ -2,6 +2,8 @@ allowedNamespaces:
   - network-demo-a
   - network-demo-b
   - demo
+  - sessions
+  - shop
 
 sealedSecrets:
   enabled: true
@@ -20,7 +22,20 @@ debugPods:
   imagePullSecrets: []
   images:
     - id: curl-debug
-      displayName: curl Debug
+      displayName: curl debug
       description: Shell mit curl für HTTP-/HTTPS-Diagnosen
       image: ghcr.io/gattma/connection-master-debug-curl:0.5.0
       shell: ["/bin/sh"]
+    - id: base-debug
+      displayName: base debug
+      description: common base image for all containerized debugging images at Gepardec
+      image: ghcr.io/gepardec/debug-images/base-debug:latest
+      shell: ["/bin/sh"]
+    - id: network-debug
+      displayName: network debug
+      description: This image is a specialized toolkit for advanced network troubleshooting.
+      image: ghcr.io/gepardec/debug-images/network-debug:latest
+      shell: ["/bin/sh"]
+
+ingress:
+  host: kubekit.localhost

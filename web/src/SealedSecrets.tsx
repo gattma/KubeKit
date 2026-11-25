@@ -23,6 +23,8 @@ type Inventory = {
   items: SealedManifest[];
   errors: { namespace: string; error: string }[];
 };
+type FeedbackArea = "inventory" | "decrypt" | "encrypt" | "export";
+type Feedback = { area: FeedbackArea; text: string };
 async function get<T>(path: string, signal: AbortSignal): Promise<T> {
   const r = await authFetch(`/api/sealed-secrets${path}`, {
     signal,
@@ -48,9 +50,9 @@ export function SealedSecrets() {
   const [draft, setDraft] = useState<string | null>(null);
   const [output, setOutput] = useState("");
   const [outputFilename, setOutputFilename] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState("");
+  const [error, setError] = useState<Feedback>();
+  const [notice, setNotice] = useState<Feedback>();
+  const [busy, setBusy] = useState<Feedback>();
   const operation = useRef(0),
     pending = useRef<AbortController | null>(null);
   function clear() {
@@ -59,9 +61,9 @@ export function SealedSecrets() {
     pending.current = null;
     setDraft(null);
     setOutput("");
-    setError("");
-    setNotice("");
-    setBusy("");
+    setError(undefined);
+    setNotice(undefined);
+    setBusy(undefined);
   }
   useEffect(
     () => () => {
@@ -76,7 +78,7 @@ export function SealedSecrets() {
     setChosenCert("");
     setInventory(undefined);
     setSelected("");
-    setBusy("SealedSecrets werden geladen …");
+    setBusy({ area: "inventory", text: "SealedSecrets werden geladen …" });
     const token = operation.current,
       controller = new AbortController();
     pending.current = controller;
@@ -84,9 +86,9 @@ export function SealedSecrets() {
       const result = await get<Inventory>("", controller.signal);
       if (token === operation.current) setInventory(result);
     } catch (e) {
-      if (token === operation.current) setError(String(e));
+      if (token === operation.current) setError({ area: "inventory", text: String(e) });
     } finally {
-      if (token === operation.current) setBusy("");
+      if (token === operation.current) setBusy(undefined);
     }
   }
   useEffect(() => {
@@ -103,7 +105,7 @@ export function SealedSecrets() {
   async function decrypt() {
     if (!current) return;
     clear();
-    setBusy("Schlüssel laden und im Browser entschlüsseln …");
+    setBusy({ area: "decrypt", text: "Schlüssel laden und im Browser entschlüsseln …" });
     const token = operation.current,
       controller = new AbortController();
     pending.current = controller;
@@ -152,24 +154,25 @@ export function SealedSecrets() {
         opened.forEach((f) => {
           f.value = "";
         });
-        setNotice(warnings.join("\n"));
+        if (warnings.length) setNotice({ area: "decrypt", text: warnings.join("\n") });
       } finally {
         imported.keys.length = 0;
       }
     } catch (e) {
-      if (token === operation.current) setError(String(e));
+      if (token === operation.current) setError({ area: "decrypt", text: String(e) });
     } finally {
       material.forEach((k) => {
         k.privateKey = "";
       });
       material.length = 0;
-      if (token === operation.current) setBusy("");
+      if (token === operation.current) setBusy(undefined);
     }
   }
   function changeDraft(value: string) {
     setDraft(value);
     setOutput("");
-    setError("");
+    setError(undefined);
+    setNotice((previous) => previous?.area === "export" ? undefined : previous);
   }
   let validation = "";
   let target: { name: string; namespace: string } | undefined;
@@ -183,9 +186,10 @@ export function SealedSecrets() {
   async function encrypt() {
     if (!current || draft === null || !cert || !!validation) return;
     setOutput("");
-    setError("");
-    setBusy("Werte werden lokal neu verschlüsselt …");
-    const token = operation.current;
+    setError(undefined);
+    setNotice((previous) => previous?.area === "export" ? undefined : previous);
+    setBusy({ area: "encrypt", text: "Werte werden lokal neu verschlüsselt …" });
+    const token = ++operation.current;
     try {
       const result = await resealSecretYAML(draft, current, cert);
       if (token === operation.current) {
@@ -195,19 +199,25 @@ export function SealedSecrets() {
         );
       }
     } catch (e) {
-      if (token === operation.current) setError(String(e));
+      if (token === operation.current) setError({ area: "encrypt", text: String(e) });
     } finally {
-      if (token === operation.current) setBusy("");
+      if (token === operation.current) setBusy(undefined);
     }
   }
   async function copy() {
+    const token = operation.current;
+    setError(undefined);
     try {
       await navigator.clipboard.writeText(output);
-      setNotice("Verschlüsseltes YAML wurde kopiert.");
+      if (token === operation.current)
+        setNotice({ area: "export", text: "Verschlüsseltes YAML wurde kopiert." });
     } catch {
-      setError(
-        "Kopieren nicht möglich. YAML manuell auswählen oder herunterladen.",
-      );
+      if (token === operation.current) {
+        setError({
+          area: "export",
+          text: "Kopieren nicht möglich. YAML manuell auswählen oder herunterladen.",
+        });
+      }
     }
   }
   function download() {
@@ -221,80 +231,87 @@ export function SealedSecrets() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return (
-    <main className="sealed-page">
-      <section className="sealed-toolbar">
-        <button
-          type="button"
-          className="secondary"
-          onClick={() => void refresh()}
-          disabled={!!busy}
-        >
-          Liste aktualisieren
-        </button>
-        {inventory?.enabled && (
-          <label>
-            Namespace
-            <select
-              aria-label="SealedSecrets Namespace"
-              value={namespace}
-              onChange={(e) => {
-                clear();
-                setNamespace(e.target.value);
-                setSelected("");
-              }}
-            >
-              <option value="">Alle konfigurierten Namespaces</option>
-              {namespaces.map((n) => (
-                <option key={n}>{n}</option>
-              ))}
-            </select>
-          </label>
+  function feedback(area: FeedbackArea) {
+    return (
+      <>
+        {busy?.area === area && <p role="status">{busy.text}</p>}
+        {error?.area === area && (
+          <p role="alert" className="error">{error.text}</p>
         )}
-        {busy && <p role="status">{busy}</p>}
-      </section>
-      {error && (
-        <p role="alert" className="error">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p className="sealed-notice" role="status">
-          {notice}
-        </p>
-      )}
-      {inventory && !inventory.enabled && (
-        <section className="card">
-          <h2>SealedSecrets ist deaktiviert</h2>
-          <p>
-            Im Helm Chart <code>sealedSecrets.enabled=true</code> und{" "}
-            <code>sealedSecrets.operatorNamespace</code> konfigurieren. Das
-            Chart vergibt dann die benötigten Leserechte.
-          </p>
-        </section>
-      )}
-      {!!inventory?.errors.length && (
-        <section className="error" role="alert">
-          <strong>
-            Einige Namespaces konnten nicht gelesen werden. CRD und Leserechte
-            prüfen.
-          </strong>
-          <ul>
-            {inventory.errors.map((e) => (
-              <li key={e.namespace}>
-                {e.namespace}: {e.error}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {inventory?.enabled && (
-        <div className="sealed-layout">
-          <section className="sealed-resources">
+        {notice?.area === area && (
+          <p role="status" className="sealed-notice">{notice.text}</p>
+        )}
+      </>
+    );
+  }
+  return (
+    <div className="sealed-page">
+      <div className="sealed-layout">
+        <section className="sealed-resources form-layout">
+          {inventory?.enabled && (
             <h2>
-              SealedSecrets <span className="muted">({items.length})</span>
+              Ressourcen <span className="muted">({items.length})</span>
             </h2>
-            {!items.length ? (
+          )}
+          <div className="sealed-toolbar">
+            <div className="form-row">
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void refresh()}
+                disabled={!!busy}
+              >
+                Liste aktualisieren
+              </button>
+              {inventory?.enabled && (
+                <label>
+                  <span>Namespace</span>
+                  <select
+                    aria-label="SealedSecrets Namespace"
+                    value={namespace}
+                    onChange={(e) => {
+                      clear();
+                      setNamespace(e.target.value);
+                      setSelected("");
+                    }}
+                  >
+                    <option value="">Alle konfigurierten Namespaces</option>
+                    {namespaces.map((n) => (
+                      <option key={n}>{n}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            {feedback("inventory")}
+          </div>
+          {inventory && !inventory.enabled && (
+            <section>
+              <h2>SealedSecrets ist deaktiviert</h2>
+              <p>
+                Im Helm Chart <code>sealedSecrets.enabled=true</code> und{" "}
+                <code>sealedSecrets.operatorNamespace</code> konfigurieren. Das
+                Chart vergibt dann die benötigten Leserechte.
+              </p>
+            </section>
+          )}
+          {!!inventory?.errors.length && (
+            <section className="error" role="alert">
+              <strong>
+                Einige Namespaces konnten nicht gelesen werden. CRD und Leserechte
+                prüfen.
+              </strong>
+              <ul>
+                {inventory.errors.map((e) => (
+                  <li key={e.namespace}>
+                    {e.namespace}: {e.error}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {inventory?.enabled && (
+            !items.length ? (
               <p className="muted">
                 Keine SealedSecrets in den geladenen Namespaces gefunden.
               </p>
@@ -304,6 +321,7 @@ export function SealedSecrets() {
                   <li key={identity(m)}>
                     <button
                       className={selected === identity(m) ? "selected" : ""}
+                      aria-pressed={selected === identity(m)}
                       onClick={() => {
                         clear();
                         setSelected(identity(m));
@@ -319,9 +337,11 @@ export function SealedSecrets() {
                   </li>
                 ))}
               </ul>
-            )}
-          </section>
-          <section className="sealed-editor">
+            )
+          )}
+        </section>
+        {inventory?.enabled && (
+          <section className="sealed-editor form-layout">
             <h2>
               {current ? current.metadata.name : "SealedSecret auswählen"}
             </h2>
@@ -362,11 +382,6 @@ export function SealedSecrets() {
                           : "Entschlüsseln"}
                         </button>
                       )}
-                      {!canDecrypt && (
-                        <p className="muted">
-                          Entschlüsseln ist dem lokalen Administrator vorbehalten.
-                        </p>
-                      )}
                       <button
                         type="button"
                         className="secondary"
@@ -375,42 +390,51 @@ export function SealedSecrets() {
                         Zurücksetzen
                       </button>
                     </div>
+                    {!canDecrypt && (
+                      <p className="muted">
+                        Entschlüsseln ist dem lokalen Administrator vorbehalten.
+                      </p>
+                    )}
+                    {feedback("decrypt")}
                     {draft !== null && (
                       <div className="sealed-encryption">
-                        <label>
-                          Verschlüsselungszertifikat
-                          <select
-                            aria-label="Verschlüsselungszertifikat"
-                            value={chosenCert}
-                            disabled={!!busy}
-                            onChange={(e) => {
-                              setChosenCert(e.target.value);
-                              setOutput("");
-                            }}
+                        <div className="form-row">
+                          <label>
+                            <span>Verschlüsselungszertifikat</span>
+                            <select
+                              aria-label="Verschlüsselungszertifikat"
+                              value={chosenCert}
+                              disabled={!!busy}
+                              onChange={(e) => {
+                                setChosenCert(e.target.value);
+                                setOutput("");
+                              }}
+                            >
+                              <option value="">Gültiges Zertifikat wählen</option>
+                              {certs.map((c) => (
+                                <option key={c.name} value={c.name}>
+                                  {c.name} ·{" "}
+                                  {new Date(c.notBefore).toLocaleDateString()} –{" "}
+                                  {new Date(c.notAfter).toLocaleDateString()}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <button
+                            type="button"
+                            className="primary"
+                            disabled={!!busy || !cert || !!validation}
+                            onClick={() => void encrypt()}
                           >
-                            <option value="">Gültiges Zertifikat wählen</option>
-                            {certs.map((c) => (
-                              <option key={c.name} value={c.name}>
-                                {c.name} ·{" "}
-                                {new Date(c.notBefore).toLocaleDateString()} –{" "}
-                                {new Date(c.notAfter).toLocaleDateString()}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                            Neu verschlüsseln
+                          </button>
+                        </div>
                         {cert && (
                           <p className="muted sealed-fingerprint">
                             SHA-256: {cert.fingerprint}
                           </p>
                         )}
-                        <button
-                          type="button"
-                          className="primary"
-                          disabled={!!busy || !cert || !!validation}
-                          onClick={() => void encrypt()}
-                        >
-                          Neu verschlüsseln
-                        </button>
+                        {feedback("encrypt")}
                       </div>
                     )}
                   </>
@@ -468,24 +492,25 @@ export function SealedSecrets() {
                       }
                     />
                     {output && (
-                      <div className="sealed-actions">
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={() => void copy()}
-                        >
-                          YAML kopieren
-                        </button>
-                        <button
-                          type="button"
-                          className="secondary"
-                          onClick={download}
-                        >
-                          YAML herunterladen
-                        </button>
-                        <span className="muted">
-                          Nur Export – keine Änderung im Cluster.
-                        </span>
+                      <div>
+                        <div className="sealed-actions">
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={() => void copy()}
+                          >
+                            YAML kopieren
+                          </button>
+                          <button
+                            type="button"
+                            className="secondary"
+                            onClick={download}
+                          >
+                            YAML herunterladen
+                          </button>
+                        </div>
+                        <p className="muted">Nur Export – keine Änderung im Cluster.</p>
+                        {feedback("export")}
                       </div>
                     )}
                   </section>
@@ -493,8 +518,8 @@ export function SealedSecrets() {
               </>
             )}
           </section>
-        </div>
-      )}
-    </main>
+        )}
+      </div>
+    </div>
   );
 }

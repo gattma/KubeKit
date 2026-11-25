@@ -35,6 +35,44 @@ const names: Record<Status, string> = {
   empty: "Keine Pods",
 };
 
+function ConnectionDetails({ connection }: { connection: Connection }) {
+  return (
+    <section className="policy-details">
+      <h2>Verbindungsdetails</h2>
+      <p>{connection.source} → {connection.target}</p>
+      <span className={`policy-state ${connection.status}`}>
+        {names[connection.status]}
+      </span>
+      <div className="pair-counts">
+        <span>{connection.allowed} erlaubt</span>
+        <span>{connection.blocked} blockiert</span>
+        <span>{connection.unknown} unbekannt</span>
+      </div>
+      {connection.pairs?.length ? (
+        <div className="pod-pairs">
+          {connection.pairs.map((pair) => (
+            <details key={`${pair.source}/${pair.target}`}>
+              <summary>
+                {pair.source} → {pair.target} · {names[pair.status]}
+              </summary>
+              {([["Egress", pair.egress], ["Ingress", pair.ingress]] as const).map(([label, decision]) => (
+                <div key={label}>
+                  <h3>{label} · {names[decision.status]}</h3>
+                  <ul>
+                    {decision.reasons?.map((reason) => <li key={reason}>{reason}</li>)}
+                  </ul>
+                </div>
+              ))}
+            </details>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">Keine Pod-Paare für diese Verbindung.</p>
+      )}
+    </section>
+  );
+}
+
 export function Topology() {
   const [data, setData] = useState<Snapshot>();
   const [protocol, setProtocol] = useState("TCP"),
@@ -92,11 +130,17 @@ export function Topology() {
     edges.find((c) => (incoming ? c.source : c.target) === peer) || edges[0];
   const peers = data?.namespaces.filter((n) => n.name !== namespace) || [];
   const focalNode = data?.namespaces.find((n) => n.name === namespace);
-  const height = Math.max(320, peers.length * 94 + 40);
-  const focalX = incoming ? 565 : 8;
-  const focalCenter = incoming ? 685 : 123;
-  const peerX = incoming ? 8 : 565;
-  const peerCenter = incoming ? 123 : 685;
+  const nodeWidth = 192;
+  const nodeHeight = 44;
+  const leftX = 24;
+  const rightX = 544;
+  const graphWidth = rightX + nodeWidth + leftX;
+  const rowGap = 64;
+  const height = Math.max(128, peers.length * rowGap + 24);
+  const focalY = height / 2;
+  const firstPeerY = focalY - ((peers.length - 1) * rowGap) / 2;
+  const focalX = incoming ? rightX : leftX;
+  const peerX = incoming ? leftX : rightX;
   const keyAction = (event: React.KeyboardEvent, action: () => void) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -104,16 +148,17 @@ export function Topology() {
     }
   };
   return (
-    <main className="topology-page">
-      <section className="card topology-toolbar">
+    <div className="topology-page">
+      <section className="topology-toolbar form-layout">
         <form
+          className="form-row"
           onSubmit={(e) => {
             e.preventDefault();
             void load(protocol, port);
           }}
         >
           <label>
-            Protokoll
+            <span>Protokoll</span>
             <select
               aria-label="Protokoll"
               value={protocol}
@@ -125,7 +170,7 @@ export function Topology() {
             </select>
           </label>
           <label>
-            Zielport
+            <span>Zielport</span>
             <input
               type="number"
               aria-label="Zielport"
@@ -183,7 +228,7 @@ export function Topology() {
             </section>
           )}
           <div className="topology-layout">
-            <section className="card graph-panel">
+            <section className="graph-panel">
               <h2>Kommunikationsgraph</h2>
               <div
                 className="segmented topology-direction"
@@ -246,7 +291,7 @@ export function Topology() {
                 <div className="graph-scroll">
                   <svg
                     className="policy-graph"
-                    viewBox={`0 0 820 ${height}`}
+                    viewBox={`0 0 ${graphWidth} ${height}`}
                     role="group"
                     aria-label={`NetworkPolicy-Freigaben ${incoming ? "nach" : "von"} ${namespace} für ${data.protocol} ${data.port}`}
                   >
@@ -258,13 +303,14 @@ export function Topology() {
                           viewBox="0 0 10 10"
                           refX="9"
                           refY="5"
-                          markerWidth="7"
-                          markerHeight="7"
-                          orient="auto-start-reverse"
+                          markerWidth="9"
+                          markerHeight="9"
+                          markerUnits="userSpaceOnUse"
+                          orient="auto"
                         >
                           <path
-                            className={`arrow-fill ${status}`}
-                            d="M 0 0 L 10 5 L 0 10 z"
+                            className={`arrow-tip ${status}`}
+                            d="M2 1l7 4-7 4"
                           />
                         </marker>
                       ))}
@@ -274,10 +320,11 @@ export function Topology() {
                         (c) => (incoming ? c.source : c.target) === n.name,
                       );
                       if (!edge) return null;
-                      const y = 65 + index * 94;
-                      const path = incoming
-                        ? `M 238 ${y} C 390 ${y}, 390 ${height / 2}, 565 ${height / 2}`
-                        : `M 238 ${height / 2} C 390 ${height / 2}, 390 ${y}, 565 ${y}`;
+                      const y = firstPeerY + index * rowGap;
+                      const fromY = incoming ? y : focalY;
+                      const toY = incoming ? focalY : y;
+                      const midX = graphWidth / 2;
+                      const path = `M ${leftX + nodeWidth} ${fromY} C ${midX} ${fromY}, ${midX} ${toY}, ${rightX - 3} ${toY}`;
                       return (
                         <g key={n.name}>
                           <g
@@ -298,7 +345,7 @@ export function Topology() {
                               d={path}
                               markerEnd={`url(#arrow-${edge.status})`}
                             />
-                            <text x={414} y={y - 12} textAnchor="middle">
+                            <text x={midX} y={(fromY + toY) / 2 - 8} textAnchor="middle">
                               {names[edge.status]}
                             </text>
                           </g>
@@ -315,20 +362,20 @@ export function Topology() {
                             <title>{n.name}</title>
                             <rect
                               x={peerX}
-                              y={y - 30}
-                              width={incoming ? 230 : 240}
-                              height={60}
-                              rx={10}
+                              y={y - nodeHeight / 2}
+                              width={nodeWidth}
+                              height={nodeHeight}
+                              rx={6}
                             />
-                            <text x={peerCenter} y={y - 2} textAnchor="middle">
-                              {n.name.length > 29
-                                ? n.name.slice(0, 27) + "…"
+                            <text x={peerX + nodeWidth / 2} y={y - 3} textAnchor="middle">
+                              {n.name.length > 24
+                                ? n.name.slice(0, 23) + "…"
                                 : n.name}
                             </text>
                             <text
                               className="node-count"
-                              x={peerCenter}
-                              y={y + 17}
+                              x={peerX + nodeWidth / 2}
+                              y={y + 12}
                               textAnchor="middle"
                             >
                               {incoming ? "QUELLE" : "ZIEL"} · {n.podCount} Pods
@@ -342,24 +389,24 @@ export function Topology() {
                       <title>{namespace}</title>
                       <rect
                         x={focalX}
-                        y={height / 2 - 34}
-                        width={incoming ? 240 : 230}
-                        height={68}
-                        rx={10}
+                        y={focalY - nodeHeight / 2}
+                        width={nodeWidth}
+                        height={nodeHeight}
+                        rx={6}
                       />
                       <text
-                        x={focalCenter}
-                        y={height / 2 - 5}
+                        x={focalX + nodeWidth / 2}
+                        y={focalY - 3}
                         textAnchor="middle"
                       >
-                        {namespace.length > 28
-                          ? namespace.slice(0, 26) + "…"
+                        {namespace.length > 24
+                          ? namespace.slice(0, 23) + "…"
                           : namespace}
                       </text>
                       <text
                         className="node-count"
-                        x={focalCenter}
-                        y={height / 2 + 16}
+                        x={focalX + nodeWidth / 2}
+                        y={focalY + 12}
                         textAnchor="middle"
                       >
                         {incoming ? "ZIEL" : "QUELLE"} · {focalNode?.podCount}{" "}
@@ -371,9 +418,10 @@ export function Topology() {
                 </div>
               )}
             </section>
+            {selected && <ConnectionDetails connection={selected} />}
           </div>
         </>
       )}
-    </main>
+    </div>
   );
 }

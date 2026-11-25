@@ -1,10 +1,11 @@
-import React, { useEffect, useState, lazy, Suspense } from "react";
+import React, { useEffect, useRef, useState, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
 import { AuthGate, useAuth } from "./Auth";
 import { authFetch } from "./authFetch";
 import { Topology } from "./Topology";
 import { PodLabels } from "./PodLabels";
+import { ThemeProvider, ThemeToggle } from "./Theme";
 const SealedSecrets = lazy(() =>
   import("./SealedSecrets").then((module) => ({
     default: module.SealedSecrets,
@@ -71,6 +72,13 @@ function testResult(test: Test) {
       tone: "warning" as ResultTone,
       label: stateNames[test.state],
     };
+  if (code !== null && code >= 200)
+    return {
+      code,
+      http,
+      tone: http.tone,
+      label: code >= 400 ? "Fehlgeschlagen" : http.label,
+    };
   const rawExit = test.metrics?.exitcode;
   const exitFailed =
     (typeof rawExit === "number" || typeof rawExit === "string") &&
@@ -86,8 +94,6 @@ function testResult(test: Test) {
       tone: "negative" as ResultTone,
       label: "Fehlgeschlagen",
     };
-  if (test.state === "completed" && code !== null && code >= 200)
-    return { code, http, ...http };
   return {
     code,
     http,
@@ -210,9 +216,9 @@ function App() {
     }
   }
   return (
-    <main>
+    <div>
       <div className="layout">
-        <section className="card">
+        <section className="form-layout">
           <h2>Neuer Verbindungstest</h2>
           <p className="muted">
             Ein kurzlebiger Debug-Pod führt den Test im Quell-Namespace aus.
@@ -309,9 +315,9 @@ function App() {
                       ))}
                     </select>
                   </label>
-                  <div className="row">
+                  <div className="form-row">
                     <label>
-                      Protokoll
+                      <span>Protokoll</span>
                       <select
                         value={protocol}
                         onChange={(e) => setProtocol(e.target.value)}
@@ -321,7 +327,7 @@ function App() {
                       </select>
                     </label>
                     <label>
-                      Port
+                      <span>Port</span>
                       <select
                         required
                         value={port}
@@ -352,9 +358,9 @@ function App() {
                 />
               </label>
             </fieldset>
-            <div className="row">
+            <div className="form-row">
               <label>
-                Methode
+                <span>Methode</span>
                 <select
                   value={form.method}
                   onChange={(e) => set("method", e.target.value)}
@@ -364,7 +370,7 @@ function App() {
                 </select>
               </label>
               <label>
-                Connect (Sek.)
+                <span>Connect (Sek.)</span>
                 <input
                   type="number"
                   required
@@ -377,7 +383,7 @@ function App() {
                 />
               </label>
               <label>
-                Gesamt (Sek.)
+                <span>Gesamt (Sek.)</span>
                 <input
                   type="number"
                   required
@@ -409,7 +415,7 @@ function App() {
             )}
           </form>
         </section>
-        <section className="card results">
+        <section className="results">
           <div className="section-title">
             <h2>Testergebnisse</h2>
             <span className="muted">{tests.length} / 100</span>
@@ -470,6 +476,9 @@ function App() {
                     {current.request.method} · TLS-Prüfung{" "}
                     {current.request.insecure ? "deaktiviert" : "aktiviert"} ·
                     Keine Weiterleitungen
+                  </p>
+                  <p className="muted">
+                    Ausführung: {stateNames[current.state] || current.state}
                   </p>
                   {current.error && <p className="error">{current.error}</p>}
                   <>
@@ -538,82 +547,130 @@ function App() {
           )}
         </section>
       </div>
-    </main>
+    </div>
   );
 }
+
+const pages = [
+  { href: "#/tests", title: "Verbindungstests", View: App, icon: "M2 12h4l3-7 4 14 3-7h6" },
+  { href: "#/policies", title: "NetworkPolicies", View: Topology, icon: "M12 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM5 15a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm14 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM10.5 8.6l-4 6.8m7-6.8 4 6.8" },
+  { href: "#/sealed-secrets", title: "SealedSecrets", View: SealedSecrets, icon: "M6 10h12v11H6zM9 10V6a3 3 0 0 1 6 0v4m-3 5v2" },
+  { href: "#/debug-pods", title: "Debug-Pods", View: DebugPods, icon: "M3 5h18v14H3zM7 9l3 3-3 3m6 0h4" },
+];
+
+function NavigationIcon({ path }: { path: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d={path} />
+    </svg>
+  );
+}
+
 function Shell() {
   const auth = useAuth();
-  const [page, setPage] = useState(window.location.hash);
+  const [hash, setHash] = useState(window.location.hash);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [navigationCollapsed, setNavigationCollapsed] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const previousHash = useRef(hash);
+  const { href, title, View } = pages.find((page) => page.href === hash) || pages[0];
+
   useEffect(() => {
-    const change = () => setPage(window.location.hash);
+    const change = () => {
+      setHash(window.location.hash);
+      setMenuOpen(false);
+    };
     window.addEventListener("hashchange", change);
     return () => window.removeEventListener("hashchange", change);
   }, []);
-  const policies = page === "#/policies";
-  const secrets = page === "#/sealed-secrets";
-  const debug = page === "#/debug-pods";
+
+  useEffect(() => {
+    if (previousHash.current === hash) return;
+    previousHash.current = hash;
+    heading.current?.focus();
+  }, [hash]);
+
   return (
-    <>
-      <header className="app-header">
+    <div className="dashboard" data-nav-collapsed={navigationCollapsed}>
+      <header
+        className="dashboard-sidebar"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !menuOpen) return;
+          setMenuOpen(false);
+          menuButton.current?.focus();
+        }}
+      >
         <a className="brand" href="#/tests" aria-label="KubeKit – Startseite">
-          <img
-            className="brand-icon"
-            src="/kubekit.svg"
-            width="36"
-            height="36"
-            alt=""
-          />
+          <img className="brand-icon" src="/kubekit.svg" width="36" height="36" alt="" />
           <span>KubeKit</span>
         </a>
-        <nav aria-label="Hauptnavigation">
-          <a
-            href="#/tests"
-            aria-current={!policies && !secrets && !debug ? "page" : undefined}
-          >
-            Verbindungstests
-          </a>
-          <a href="#/policies" aria-current={policies ? "page" : undefined}>
-            NetworkPolicies
-          </a>
-          <a
-            href="#/sealed-secrets"
-            aria-current={secrets ? "page" : undefined}
-          >
-            SealedSecrets
-          </a>
-          <a href="#/debug-pods" aria-current={debug ? "page" : undefined}>Debug-Pods</a>
-        </nav>
-        <div className="auth-user">
-          <span>{auth.username}</span>
-          <button type="button" className="secondary" onClick={auth.logout}>
-            Abmelden
-          </button>
-        </div>
-      </header>
-      {debug ? (
-        <Suspense fallback={<main><p role="status">Debug-Pods wird geladen …</p></main>}><DebugPods /></Suspense>
-      ) : secrets ? (
-        <Suspense
-          fallback={
-            <main>
-              <p role="status">SealedSecrets wird geladen …</p>
-            </main>
-          }
+        <button
+          className="secondary dashboard-collapse"
+          type="button"
+          aria-controls="dashboard-nav"
+          aria-expanded={!navigationCollapsed}
+          aria-label={navigationCollapsed ? "Navigation ausklappen" : "Navigation einklappen"}
+          title={navigationCollapsed ? "Navigation ausklappen" : "Navigation einklappen"}
+          onClick={() => setNavigationCollapsed((collapsed) => !collapsed)}
         >
-          <SealedSecrets />
+          <NavigationIcon path={navigationCollapsed ? "M8 5l7 7-7 7" : "m16 5-7 7 7 7"} />
+        </button>
+        <button
+          className="secondary dashboard-menu"
+          type="button"
+          ref={menuButton}
+          aria-controls="dashboard-nav"
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((open) => !open)}
+        >
+          Menü
+        </button>
+        <nav id="dashboard-nav" className="dashboard-nav" aria-label="Hauptnavigation">
+          {pages.map((page) => (
+            <a
+              key={page.href}
+              href={page.href}
+              aria-label={page.title}
+              aria-current={page.href === href ? "page" : undefined}
+              onClick={(event) => {
+                if (!menuOpen || page.href !== hash ||
+                    event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                setMenuOpen(false);
+                heading.current?.focus();
+              }}
+            >
+              <NavigationIcon path={page.icon} />
+              <span className="dashboard-nav-label">{page.title}</span>
+            </a>
+          ))}
+        </nav>
+      </header>
+      <main className="dashboard-workspace">
+        <header className="dashboard-heading">
+          <h1 ref={heading} tabIndex={-1}>{title}</h1>
+          <div className="auth-user">
+            <ThemeToggle />
+            <span>{auth.username}</span>
+            <button type="button" className="secondary" onClick={auth.logout}>
+              Abmelden
+            </button>
+          </div>
+        </header>
+        <Suspense fallback={<p role="status">{title} wird geladen …</p>}>
+          <View />
         </Suspense>
-      ) : policies ? (
-        <Topology />
-      ) : (
-        <App />
-      )}
-    </>
+      </main>
+    </div>
   );
 }
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <AuthGate>
-      <Shell />
-    </AuthGate>
+    <ThemeProvider>
+      <AuthGate>
+        <Shell />
+      </AuthGate>
+    </ThemeProvider>
   </React.StrictMode>,
 );
