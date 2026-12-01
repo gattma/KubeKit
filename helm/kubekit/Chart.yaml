@@ -1,6 +1,0 @@
-apiVersion: v2
-name: kubekit
-description: Namespace-based HTTP diagnostics for Kubernetes and OpenShift
-type: application
-version: 0.1.0
-appVersion: "0.1.0"
