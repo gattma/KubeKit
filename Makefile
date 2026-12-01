@@ -15,7 +15,7 @@ build: ui
 	go build -o bin/kubekit ./cmd/server
 
 chart:
-	helm lint charts/kubekit --set 'allowedNamespaces={team-a,team-b}'
+	helm lint helm/kubekit --set 'allowedNamespaces={team-a,team-b}'
 
 push: build
 	docker buildx build --platform linux/amd64 -t $(REGISTRY)/kubekit:$(TAG) container
