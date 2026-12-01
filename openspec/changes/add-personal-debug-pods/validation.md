@@ -15,7 +15,7 @@ Date: 2026-11-13.
 
 ## Image
 
-`docker build -f Dockerfile.debug-curl -t kubekit-debug-curl:acceptance .` succeeded for linux/arm64. The upstream version is the fixed `curlimages/curl:8.16.0` already used by the probe. No registry publication was performed.
+`docker build -f Containerfile.debug-curl -t kubekit-debug-curl:acceptance .` succeeded for linux/arm64. The upstream version is the fixed `curlimages/curl:8.16.0` already used by the probe. No registry publication was performed.
 
 A local Docker invocation with `--read-only --cap-drop=ALL --user 100123:100123 --tmpfs /tmp:rw,nosuid,nodev,mode=1777` confirmed `/bin/sh`, curl 8.16.0, installed CA certificates, and writable `/tmp`. A request to `https://example.org` returned HTTP 200; `https://self-signed.badssl.com` failed with expected curl exit code 60 without disabling certificate validation. Repeated exec shells and signal-based workload termination were exercised in Kubernetes.
 

@@ -2,7 +2,7 @@
 
 KubeKit serves a React/TypeScript UI and Go API from one backend replica. The existing client-go client uses the backend ServiceAccount and currently creates short-lived curl Jobs. Authentication supplies provider, stable user ID, and a request-specific namespace intersection. Existing test history is shared within a visible namespace; debug resources need independent personal ownership.
 
-There is no terminal UI or WebSocket endpoint yet. Authentication currently checks Origin only for mutating HTTP methods, so a WebSocket GET requires its own Origin check. Existing request-time authorization also needs explicit extension to long-lived connections. Helm already grants Job create/get/delete, Pod list, and Pod log access in configured namespaces. `Dockerfile.probe` uses `curlimages/curl:8.16.0` and a numeric non-root user but retains curl's entrypoint.
+There is no terminal UI or WebSocket endpoint yet. Authentication currently checks Origin only for mutating HTTP methods, so a WebSocket GET requires its own Origin check. Existing request-time authorization also needs explicit extension to long-lived connections. Helm already grants Job create/get/delete, Pod list, and Pod log access in configured namespaces. `Containerfile.probe` uses `curlimages/curl:8.16.0` and a numeric non-root user but retains curl's entrypoint.
 
 ## Goals / Non-Goals
 
@@ -11,7 +11,7 @@ There is no terminal UI or WebSocket endpoint yet. Authentication currently chec
 - Interactive browser shells with resize and Ctrl+C, and explicit termination of debug workloads.
 - Stable ownership across sessions and backend restarts, bounded runtime, and controller-driven cleanup.
 - Helm-controlled enablement, image catalog, runtime, cleanup, and pull-secret configuration.
-- An initial curl debug Dockerfile and documented Kubernetes/OpenShift acceptance steps.
+- An initial curl debug Containerfile and documented Kubernetes/OpenShift acceptance steps.
 
 **Non-Goals:**
 - Ephemeral containers injected into application pods, privileged debugging, host access, or arbitrary PodSpec submission.
@@ -98,9 +98,9 @@ Alternative: a terminal server in every debug image. Rejected because it adds ex
 
 ### 6. Initial curl image
 
-Implement `Dockerfile.debug-curl` independently of `Dockerfile.probe`, initially using the same fixed curl base version already present in the repository. Override the upstream curl entrypoint and keep the container idle while individual exec shells run:
+Implement `Containerfile.debug-curl` independently of `Containerfile.probe`, initially using the same fixed curl base version already present in the repository. Override the upstream curl entrypoint and keep the container idle while individual exec shells run:
 
-```dockerfile
+```Containerfile
 FROM curlimages/curl:8.16.0
 
 USER 100:101
@@ -113,7 +113,7 @@ CMD ["/bin/sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!;
 
 The numeric image user supports Kubernetes non-root verification. The Pod does not force that UID; shell/curl must also work with an arbitrary OpenShift-assigned UID and writable `/tmp`. Do not install packages at runtime. Verify CA certificates, HTTPS verification, shell availability, repeated exec sessions, signal handling, and compatibility with a read-only root filesystem. Shell exit leaves the idle process running. The Job controller controls maximum runtime; the image does not implement its own competing timeout.
 
-Document local build/tag, explicit registry publication, Helm catalog configuration, target-namespace pull secrets, and a sample `curl -v https://example.org`. Image build validation belongs to implementation; the Dockerfile above is a proposed definition, not an already tested artifact. Review base-version security updates during implementation and keep the selected production version pinned.
+Document local build/tag, explicit registry publication, Helm catalog configuration, target-namespace pull secrets, and a sample `curl -v https://example.org`. Image build validation belongs to implementation; the Containerfile above is a proposed definition, not an already tested artifact. Review base-version security updates during implementation and keep the selected production version pinned.
 
 ## Risks / Trade-offs
 

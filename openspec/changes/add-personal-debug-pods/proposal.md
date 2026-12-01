@@ -9,7 +9,7 @@ KubeKit currently runs predefined, short-lived connection tests but cannot provi
 - Start one non-retrying Kubernetes Job with one debug pod per request; enforce runtime limits and eventual cleanup through Kubernetes controllers independently of backend availability.
 - Persist ownership using the authenticated provider and stable user identity; expose only personally owned resources in currently authorized namespaces, including direct terminal and deletion requests.
 - Provide an authenticated browser terminal with interactive input, output, resize, and interruption, and revoke terminal access when the session or namespace authorization is lost.
-- Add `Dockerfile.debug-curl` for a non-root curl image with a shell and a persistent idle process, plus build and deployment documentation.
+- Add `Containerfile.debug-curl` for a non-root curl image with a shell and a persistent idle process, plus build and deployment documentation.
 
 ## Capabilities
 

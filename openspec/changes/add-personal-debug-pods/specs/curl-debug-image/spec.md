@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Dedicated curl debug image definition
-The repository SHALL provide `Dockerfile.debug-curl` independently of the connection-test probe Dockerfile. It SHALL use a fixed curl-capable base version, include curl, trusted CA certificates, and `/bin/sh`, specify a numeric non-root default image user, and override the curl-only entrypoint with an idle main process that handles termination. It SHALL require no runtime package installation and SHALL permit repeated interactive exec shells while its main process remains alive.
+The repository SHALL provide `Containerfile.debug-curl` independently of the connection-test probe Containerfile. It SHALL use a fixed curl-capable base version, include curl, trusted CA certificates, and `/bin/sh`, specify a numeric non-root default image user, and override the curl-only entrypoint with an idle main process that handles termination. It SHALL require no runtime package installation and SHALL permit repeated interactive exec shells while its main process remains alive.
 
 #### Scenario: Launch default image command
 - **WHEN** the image is started without a command override

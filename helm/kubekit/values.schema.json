@@ -2,6 +2,19 @@
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "auth": {
+      "type": "object",
+      "properties": {
+        "openshift": {
+          "type": "object",
+          "properties": {
+            "createOAuthClient": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
     "debugPods": {
       "type": "object",
       "additionalProperties": false,

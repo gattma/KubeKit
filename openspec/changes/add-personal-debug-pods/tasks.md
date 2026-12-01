@@ -31,7 +31,7 @@
 
 ## 5. curl debug image and operator documentation
 
-- [x] 5.1 Add Dockerfile.debug-curl based on a reviewed fixed curl-image version, numeric non-root default user, HOME/workdir under /tmp, reset entrypoint, and signal-aware idle main process as outlined in design.md.
+- [x] 5.1 Add Containerfile.debug-curl based on a reviewed fixed curl-image version, numeric non-root default user, HOME/workdir under /tmp, reset entrypoint, and signal-aware idle main process as outlined in design.md.
 - [x] 5.2 Build and verify shell/curl availability, HTTPS CA validation, repeated exec sessions, signal termination, read-only root filesystem, and arbitrary non-root UID operation with writable /tmp; record any unavailable image-runtime checks.
 - [x] 5.3 Document image build/tag/publication commands, example Helm catalog and deadlines, namespace-local pull secrets, terminal/proxy prerequisites, curl usage, ownership semantics for shared local versus personal OpenShift logins, and deletion/expiration/rollback behavior.
 

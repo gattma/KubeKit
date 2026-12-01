@@ -53,21 +53,21 @@ Es gibt keine Standardzugangsdaten. Passwörter dürfen höchstens 72 UTF-8-Byte
 ### Installieren und starten
 
 ```sh
-docker build -t registry.example.org/tools/connection-master:0.1.0 .
-docker build -f Dockerfile.probe -t registry.example.org/tools/connection-master-probe:0.1.0 .
-docker push registry.example.org/tools/connection-master:0.1.0
-docker push registry.example.org/tools/connection-master-probe:0.1.0
+docker build -t registry.example.org/tools/kubekit:0.1.0 .
+docker build -f container/Containerfile.probe -t registry.example.org/tools/kubekit-probe:0.1.0 .
+docker push registry.example.org/tools/kubekit:0.1.0
+docker push registry.example.org/tools/kubekit-probe:0.1.0
 
-helm upgrade --install connection-master ./charts/connection-master \
+helm upgrade --install kubekit ./charts/kubekit \
   --namespace diagnostics --create-namespace \
   --set auth.existingSecret=kubekit-auth \
   --set auth.allowInsecureHttp=true \
-  --set image.repository=registry.example.org/tools/connection-master \
+  --set image.repository=registry.example.org/tools/kubekit \
   --set image.tag=0.1.0 \
-  --set curlImage=registry.example.org/tools/connection-master-probe:0.1.0 \
+  --set curlImage=registry.example.org/tools/kubekit-probe:0.1.0 \
   --set 'allowedNamespaces={team-a,team-b}'
 
-kubectl -n diagnostics port-forward svc/connection-master 8080:8080
+kubectl -n diagnostics port-forward svc/kubekit 8080:8080
 ```
 
 Öffne http://localhost:8080 und melde dich mit den vorbereiteten Zugangsdaten an. Unter OpenShift kann `oc` anstelle von `kubectl` verwendet werden. `auth.allowInsecureHttp=true` ist hier ausdrücklich für den lokalen HTTP-Port-Forward gesetzt. Bei HTTPS über Ingress oder Route bleibt der Standard `false`; TLS kann vorgeschaltet beendet werden, der ursprüngliche Host muss dabei erhalten bleiben.
@@ -87,14 +87,44 @@ Sitzungen gelten acht Stunden ab Anmeldung und werden nicht automatisch verläng
 Zum Passwortwechsel das Secret mit einem neuen bcrypt-Hash aktualisieren und anschließend das Deployment neu starten. Zugangsdaten werden beim Start gelesen; der Neustart beendet alle Sitzungen:
 
 ```sh
-kubectl -n diagnostics rollout restart deployment/connection-master
+kubectl -n diagnostics rollout restart deployment/kubekit
 ```
 
 Direkte Backend-Konfiguration: `AUTH_CREDENTIALS_DIR` (Standard `/etc/kubekit/auth`) enthält `username` und `passwordHash`; `AUTH_ALLOW_INSECURE_HTTP` ist standardmäßig `false`. Das Secret wird als schreibgeschütztes Volume gemountet; zusätzliche Kubernetes-Leserechte sind dafür nicht nötig.
 
 ### Optionaler OpenShift-Login
 
-Mit `auth.openshift.enabled=true` erscheint zusätzlich **Mit OpenShift anmelden**. Das lokale Formular und sein Secret bleiben erforderlich und funktionieren auch bei einer OpenShift-Störung. Die Einrichtung mit OAuthClient, Secret und HTTPS-Route ist in [OpenShift-Login](tests/openshift-login-smoke.md) beschrieben.
+Mit `auth.openshift.enabled=true` erscheint zusätzlich **Mit OpenShift anmelden**. Das lokale Formular und sein Secret bleiben erforderlich und funktionieren auch bei einer OpenShift-Störung.
+
+Mit `auth.openshift.createOAuthClient=true` verwaltet Helm zusätzlich einen clusterweiten OpenShift-OAuthClient. Der Client heißt wie `auth.openshift.clientID` und registriert `/api/auth/openshift/callback` unter der öffentlichen HTTPS-Adresse `auth.openshift.publicURL`. Wähle für einen neuen Client eine clusterweit eindeutige ID. Für einen separat registrierten Client bleibt `createOAuthClient` auf `false` (Standard).
+
+Lege vor der Installation ein Secret mit einem zufällig erzeugten OAuth-Client-Secret im Release-Namespace an. Die Anwendung und Helm verwenden denselben Schlüssel aus diesem Secret. Für den Namespace `diagnostics` beispielsweise:
+
+```sh
+oc -n diagnostics create secret generic kubekit-oauth \
+  --from-file=clientSecret=/secure/path/clientSecret
+```
+
+Ergänze die Helm-Werte für die Installation:
+
+```yaml
+auth:
+  allowInsecureHttp: false
+  openshift:
+    enabled: true
+    createOAuthClient: true
+    publicURL: https://kubekit.apps.example.com
+    oauthURL: https://oauth-openshift.apps.example.com
+    clientID: kubekit-diagnostics
+    existingSecret: kubekit-oauth
+    clientSecretKey: clientSecret
+    allowedGroups:
+      - kubekit-users
+```
+
+Die HTTPS-Route oder der Ingress muss unter `publicURL` erreichbar sein. Die Helm-Identität benötigt Leserechte für das angegebene Secret und Verwaltungsrechte für `oauthclients.oauth.openshift.io`. Verwende eine clusterverbundene Helm-Installation oder für einen Probelauf `--dry-run=server`. Der Client-Secret-Wert steht im gerenderten OAuthClient und in den Helm-Release-Daten. Behandle diese Daten und die Ausgabe eines Probelaufs als vertraulich.
+
+Nach einer Änderung des Client-Secrets führe ein Helm-Upgrade aus und starte das Deployment neu, damit die Anwendung den neuen Wert einliest. Helm entfernt den chartverwalteten OAuthClient bei der Deinstallation des Releases oder wenn `createOAuthClient` per Upgrade auf `false` gesetzt wird.
 
 OpenShift-Benutzer benötigen mindestens eine Gruppe aus `auth.openshift.allowedGroups`. Ihre Namespace-Sicht ist die Schnittmenge aus `allowedNamespaces` und den mit ihrem eigenen OAuth-Token sichtbaren OpenShift-Projekten. Diese Einschränkung gilt auch für direkte API-Aufrufe, Testhistorie, Topologie und SealedSecrets-Inventar. Ergebnisse innerhalb eines sichtbaren Namespace sind gemeinsam sichtbar. Aktionen führt weiterhin der Backend-ServiceAccount aus; Projektsichtbarkeit erlaubt damit Anwendungsfunktionen auch dann, wenn der Benutzer selbst keine Jobs erstellen darf. Die Ziel-URL eines Verbindungstests bleibt frei; eingeschränkt wird dessen Quell-Namespace.
 
@@ -122,7 +152,7 @@ Freigegebene Quell- und Ziel-Namespaces sind dieselbe explizite Liste. Services 
 
 Im optionalen Bereich **Pod-Labels** können eigene Schlüssel/Wert-Paare gesetzt oder alle beziehungsweise ausgewählte übernehmbare Labels eines Pods im Quell-Namespace kopiert werden. Übernommene Labels lassen sich bearbeiten oder entfernen; bei gleichen Schlüsseln überschreibt eine erneute Übernahme den bisherigen Wert. Auch `app.kubernetes.io/name` darf überschrieben werden. Beim Wechsel des Quell-Namespace werden eigene Labels zurückgesetzt.
 
-Labels werden nur auf dem Test-Pod gesetzt, nicht auf dem Job-Objekt. Der Test-Pod hat standardmäßig `app.kubernetes.io/name=connection-master-probe` und die unveränderliche interne Kennzeichnung `connection-master/test-id=<id>`. Identität, ServiceAccount, Annotationen und Sidecars einer Anwendung werden nicht übernommen. Namespacegleichheit bedeutet deshalb nicht dieselben NetworkPolicy-/Service-Mesh-Regeln. Automatische Sidecar-Injektion und ServiceAccount-Admission des Clusters können das Ergebnis beeinflussen; für vorhersehbare Tests sind Namespace-Einstellungen entsprechend zu prüfen.
+Labels werden nur auf dem Test-Pod gesetzt, nicht auf dem Job-Objekt. Der Test-Pod hat standardmäßig `app.kubernetes.io/name=kubekit-probe` und die unveränderliche interne Kennzeichnung `kubekit/test-id=<id>`. Identität, ServiceAccount, Annotationen und Sidecars einer Anwendung werden nicht übernommen. Namespacegleichheit bedeutet deshalb nicht dieselben NetworkPolicy-/Service-Mesh-Regeln. Automatische Sidecar-Injektion und ServiceAccount-Admission des Clusters können das Ergebnis beeinflussen; für vorhersehbare Tests sind Namespace-Einstellungen entsprechend zu prüfen.
 
 `POST /api/tests` akzeptiert optional `labels` als Schlüssel/Wert-Objekt:
 
@@ -130,7 +160,7 @@ Labels werden nur auf dem Test-Pod gesetzt, nicht auf dem Job-Objekt. Der Test-P
 {"namespace":"team-a","url":"https://example.org","labels":{"app":"backend","app.kubernetes.io/name":"my-app","team":"platform"}}
 ```
 
-Ohne dieses Feld bleibt das bisherige Verhalten erhalten. Schlüssel und Werte werden nach Kubernetes-Label-Regeln geprüft; leere Werte sind zulässig. Die Schlüsselbereiche `connection-master/` und `batch.kubernetes.io/` sowie die alten Job-Labels `controller-uid` und `job-name` sind reserviert und können weder manuell gesetzt noch übernommen werden. Kubernetes ergänzt die Job-Labels selbst. Die interne Test-ID bleibt unabhängig von den übernommenen Anwendungslabels erhalten.
+Ohne dieses Feld bleibt das bisherige Verhalten erhalten. Schlüssel und Werte werden nach Kubernetes-Label-Regeln geprüft; leere Werte sind zulässig. Die Schlüsselbereiche `kubekit/` und `batch.kubernetes.io/` sowie die alten Job-Labels `controller-uid` und `job-name` sind reserviert und können weder manuell gesetzt noch übernommen werden. Kubernetes ergänzt die Job-Labels selbst. Die interne Test-ID bleibt unabhängig von den übernommenen Anwendungslabels erhalten.
 
 Die Pod-Auswahl verwendet nur vorhandene `list`-Rechte im freigegebenen Quell-Namespace; zusätzliche RBAC-Rechte sind nicht erforderlich. Der Pod-Endpunkt liefert `{name, labels, excludedLabels}` pro Pod, keine Pod-Spezifikation. Die Übernahme ist ein Snapshot zum Zeitpunkt des Abrufs; spätere Änderungen am Quell-Pod verändern den Test nicht. Verwendete eigene Labels werden mit dem Testergebnis gespeichert und angezeigt. Gleiche Labels können sowohl NetworkPolicy- als auch Service-Selektoren treffen; sie bilden weiterhin nicht sämtliche Eigenschaften einer Anwendung nach.
 
@@ -165,7 +195,7 @@ Beim Upgrade muss das Helm Chart mit aktualisiert werden, damit die zusätzliche
 Die Seite `/#/sealed-secrets` ist standardmäßig deaktiviert. Sie benötigt die Sealed-Secrets-CRD und den Namespace, in dem der Controller seine Schlüssel-Secrets verwaltet:
 
 ```sh
-helm upgrade --install connection-master ./charts/connection-master \
+helm upgrade --install kubekit ./charts/kubekit \
   --namespace diagnostics \
   --reuse-values \
   --set auth.existingSecret=kubekit-auth \
@@ -214,7 +244,7 @@ Die Funktion ist standardmäßig deaktiviert und benötigt ein Helm-Upgrade für
 Das optionale curl-Debug-Image enthält `/bin/sh`, curl und CA-Zertifikate. Sein Hauptprozess hält den Container für Terminalzugriffe am Leben. Bauen und bei Bedarf in die eigene Registry übertragen:
 
 ```sh
-docker build -f Dockerfile.debug-curl \
+docker build -f container/Containerfile.debug-curl \
   -t registry.example.org/tools/kubekit-debug-curl:0.1.0 .
 docker push registry.example.org/tools/kubekit-debug-curl:0.1.0
 ```
@@ -249,7 +279,7 @@ Debug-Pods verwenden Non-Root ohne feste Pod-UID, RuntimeDefault-seccomp, keine 
 
 Browser und Backend benötigen eine Same-Origin-WebSocket-Verbindung; vorgeschaltete Proxies müssen WebSocket-Upgrades und lange Verbindungen unterstützen. Kubernetes-Exec verwendet POST/SPDY zum API-Server. Es wird kein zusätzlicher Terminal-Service im Debug-Pod geöffnet. Der Browser verwendet das bestehende HttpOnly-Sitzungscookie; Tokens gehören nicht in Terminal-URLs. Bei Backend-Neustart ist eine erneute Anmeldung erforderlich.
 
-Debug-Pod-API: `GET /api/debug-pods/config`, `GET/POST /api/debug-pods`, `DELETE /api/debug-pods/{namespace}/{id}` und der WebSocket-Endpunkt `GET /api/debug-pods/{namespace}/{id}/terminal`. POST akzeptiert ausschließlich `{ "imageId": "curl-debug", "namespace": "team-a" }`. Fremde, nicht sichtbare und nicht vorhandene individuelle Ressourcen liefern 404. Wiederholtes Löschen einer bereits entfernten Ressource ist damit gefahrlos. Direkte Backend-Konfiguration: `DEBUG_PODS_CONFIG` enthält dasselbe JSON-Objekt wie der Helm-Abschnitt und `DEBUG_PODS_INSTALLATION` eine stabile Installationskennung, beispielsweise `diagnostics/connection-master`.
+Debug-Pod-API: `GET /api/debug-pods/config`, `GET/POST /api/debug-pods`, `DELETE /api/debug-pods/{namespace}/{id}` und der WebSocket-Endpunkt `GET /api/debug-pods/{namespace}/{id}/terminal`. POST akzeptiert ausschließlich `{ "imageId": "curl-debug", "namespace": "team-a" }`. Fremde, nicht sichtbare und nicht vorhandene individuelle Ressourcen liefern 404. Wiederholtes Löschen einer bereits entfernten Ressource ist damit gefahrlos. Direkte Backend-Konfiguration: `DEBUG_PODS_CONFIG` enthält dasselbe JSON-Objekt wie der Helm-Abschnitt und `DEBUG_PODS_INSTALLATION` eine stabile Installationskennung, beispielsweise `diagnostics/kubekit`.
 
 Abnahme und ausführliche Kubernetes-/OpenShift-Validierung: [tests/debug-pods-smoke.md](tests/debug-pods-smoke.md).
 
@@ -291,26 +321,18 @@ Teststatus sind `waiting`, `running`, `completed` und `failed`. Ergebnisse entha
 ```sh
 go test -race ./...
 go vet ./...
-go build -o bin/connection-master ./cmd/server
+go build -o bin/kubekit ./cmd/server
 cd web
 npm ci
 npm run build
 cd ..
-helm lint charts/connection-master \
+helm lint charts/kubekit \
   --set auth.existingSecret=kubekit-auth \
   --set 'allowedNamespaces={team-a,team-b}'
-helm template connection-master charts/connection-master \
+helm template kubekit charts/kubekit \
   --namespace diagnostics \
   --set auth.existingSecret=kubekit-auth \
   --set 'allowedNamespaces={team-a,team-b}'
 ```
 
 Das Backend startet bewusst nur im Cluster. Für lokale UI-Änderungen den Build erzeugen und das Containerimage neu bereitstellen. Backend-Tests verwenden Fake-Kubernetes-Clients und einen lokalen HTTP-Kubernetes-Server für tatsächliches client-go-Logstreaming.
-
-Weitere Abnahmeleitfäden:
-
-- [Cluster-Smoke-Test](tests/cluster-smoke.md)
-- [OpenShift-Login](tests/openshift-login-smoke.md)
-- [NetworkPolicy-Analyse](tests/topology-smoke.md)
-- [SealedSecrets](tests/sealed-secrets-smoke.md)
-- [Debug-Pods](tests/debug-pods-smoke.md)

@@ -1,4 +1,4 @@
-# Keep in sync with the reviewed curl base used by Dockerfile.probe.
+# Keep in sync with the reviewed curl base used by Containerfile.probe.
 FROM curlimages/curl:8.16.0
 
 USER 100:101
