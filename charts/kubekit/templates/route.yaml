@@ -1,10 +1,11 @@
 {{- if .Values.auth.openshift.enabled }}
+{{- $publicURL := urlParse .Values.ingress.publicURL }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
   name: kubekit
 spec:
-  host: {{ .Values.ingress.publicURL | quote }}
+  host: {{ $publicURL.hostname | quote }}
   to:
     kind: Service
     name: {{ .Release.Name }}
