@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="{{ site.lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{ site.description | escape }}">
+  <title>{{ page.title | escape }}</title>
+  <link rel="canonical" href="{{ page.url | absolute_url }}">
+  <link rel="icon" href="{{ '/assets/kubekit.svg' | relative_url }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ '/assets/docs.css' | relative_url }}">
+  <script src="{{ '/assets/docs.js' | relative_url }}"></script>
+</head>
+<body>
+  {% assign repository_url = site.repository | prepend: 'https://github.com/' %}
+  <a class="skip-link" href="#dokumentation">Zum Inhalt</a>
+  <header class="site-header">
+    <div class="frame header-inner">
+      <a class="brand" href="{{ '/' | relative_url }}">
+        <img src="{{ '/assets/kubekit.svg' | relative_url }}" width="32" height="32" alt="">
+        KubeKit <span>Dokumentation</span>
+      </a>
+      <div class="header-actions">
+        <a href="{{ repository_url }}">GitHub</a>
+        <button id="theme-toggle" type="button" aria-pressed="false" hidden>Dunkles Theme</button>
+      </div>
+    </div>
+  </header>
+  <div class="frame docs-grid">
+    <aside class="sidebar">
+      <p class="sidebar-heading">Inhalt</p>
+      <button id="contents-toggle" type="button" aria-controls="contents" aria-expanded="true" hidden>Inhalt</button>
+      <nav id="contents" aria-label="Inhaltsverzeichnis">
+        <p>Einrichtung</p>
+        <ul>
+          <li><a href="#schnellstart">Schnellstart</a></li>
+          <li><a href="#anmeldung-und-zugriff">Anmeldung und Zugriff</a></li>
+        </ul>
+        <p>Funktionen</p>
+        <ul>
+          <li><a href="#verbindungstests">Verbindungstests</a></li>
+          <li><a href="#networkpolicy-analyse">NetworkPolicy-Analyse</a></li>
+          <li><a href="#sealedsecrets-bearbeiten">SealedSecrets bearbeiten</a></li>
+          <li><a href="#persönliche-debug-pods">Persönliche Debug-Pods</a></li>
+        </ul>
+        <p>Referenz</p>
+        <ul>
+          <li><a href="#berechtigungen-des-backend-serviceaccounts">Berechtigungen</a></li>
+          <li><a href="#api">API</a></li>
+          <li><a href="#entwicklung-und-prüfung">Entwicklung und Prüfung</a></li>
+        </ul>
+      </nav>
+    </aside>
+    <main id="dokumentation" tabindex="-1">
+      <article class="prose">
+        {{ content }}
+      </article>
+      <footer class="doc-footer">
+        <a href="{{ repository_url }}/tree/main/charts/kubekit">Helm-Chart auf GitHub</a>
+        <a href="#dokumentation">Nach oben ↑</a>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

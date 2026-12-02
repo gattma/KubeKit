@@ -1,0 +1,11 @@
+title: KubeKit
+lang: de
+description: Dokumentation für HTTP- und HTTPS-Verbindungstests in Kubernetes und OpenShift.
+url: https://gattma.github.io
+baseurl: /KubeKit
+repository: gattma/KubeKit
+markdown: kramdown
+kramdown:
+  input: GFM
+exclude:
+  - README.md
