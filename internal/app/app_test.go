@@ -25,7 +25,13 @@ func testApp(t *testing.T) *App {
 	if e != nil {
 		t.Fatal(e)
 	}
+	// Fake clientsets cannot evaluate SubjectAccessReviews; tests that cover
+	// per-action authorization replace this permissive reviewer.
+	a.review = allowAllAccess
 	return a
+}
+func allowAllAccess(context.Context, loginSession, string, accessPermission) (bool, error) {
+	return true, nil
 }
 func TestValidation(t *testing.T) {
 	a := testApp(t)

@@ -42,7 +42,7 @@ kubectl create namespace diagnostics --dry-run=client -o yaml | kubectl apply -f
 )
 ```
 
-Save these settings as `kubekit-values.yaml`. This example enables HTTP login for a local port-forward. The chart also renders an NGINX Ingress with the hostname set to `localhost` in this example.
+Save these settings as `kubekit-values.yaml`. This example enables HTTP login for a local port-forward and renders no Ingress.
 
 ```yaml
 allowedNamespaces:
@@ -52,8 +52,6 @@ image:
   repository: registry.example.org/tools/kubekit
   tag: "0.1.0"
 curlImage: registry.example.org/tools/kubekit-probe:0.1.0
-ingress:
-  publicURL: localhost
 auth:
   existingSecret: kubekit-auth
   allowInsecureHttp: true
@@ -68,7 +66,21 @@ kubectl -n diagnostics port-forward svc/kubekit 8080:8080
 
 Open <http://localhost:8080> and sign in as `admin`. In a second terminal, run `curl -fsS http://localhost:8080/healthz` to check the application. Run a connection test from one of the configured namespaces to verify that the probe image pulls and the Job runs.
 
-For HTTPS on Kubernetes, set `auth.allowInsecureHttp: false` and set `ingress.publicURL` to a bare DNS hostname, such as `kubekit.example.org`. The chart creates an NGINX Ingress without a `spec.tls` entry. Configure TLS termination in your ingress infrastructure and preserve the original request host.
+### HTTPS Ingress on Kubernetes
+
+To expose KubeKit through NGINX Ingress, create a `kubernetes.io/tls` Secret for the hostname in the release namespace, for example with cert-manager or `kubectl -n diagnostics create secret tls kubekit-tls --cert=tls.crt --key=tls.key`. Then add:
+
+```yaml
+ingress:
+  enabled: true
+  publicURL: https://kubekit.example.org
+  tls:
+    secretName: kubekit-tls
+auth:
+  allowInsecureHttp: false
+```
+
+The chart creates an Ingress for exactly the hostname of `ingress.publicURL`, with a `spec.tls` entry and a forced HTTPS redirect. Rendering fails if `publicURL` is missing, is not an HTTPS origin with a fully qualified lowercase DNS hostname (no path, IP address, or wildcard), if `ingress.tls.secretName` is empty, or if `auth.allowInsecureHttp` is `true`. The ingress must preserve the original request host. With OpenShift login enabled, the chart renders a Route instead and ignores `ingress.enabled`.
 
 ## Values
 
@@ -82,7 +94,9 @@ The full set of defaults is in [values.yaml](values.yaml).
 | `curlImage` | `kubekit-probe:0.1.0` | Image used by probe Jobs. For private registries, configure pull credentials on the default service account in each target namespace. |
 | `clusterDomain` | `cluster.local` | DNS suffix used for in-cluster service names. |
 | `resources` | Requests `50m` CPU and `64Mi` RAM, limits `500m` CPU and `256Mi` RAM | CPU and memory settings for the application container. |
-| `ingress.publicURL` | `""` | Bare Ingress hostname on Kubernetes, or public HTTPS origin when OpenShift login is enabled. |
+| `ingress.enabled` | `false` | Renders an HTTPS-only NGINX Ingress on Kubernetes. Requires `ingress.publicURL`, `ingress.tls.secretName`, and `auth.allowInsecureHttp: false`. |
+| `ingress.publicURL` | `""` | Public HTTPS origin, such as `https://kubekit.example.org`. Its hostname is the Ingress host or the OpenShift Route host. |
+| `ingress.tls.secretName` | `""` | Existing TLS Secret in the release namespace for the Ingress host. |
 | `auth.existingSecret` | `""` | Required existing local login Secret in the release namespace. |
 | `auth.allowInsecureHttp` | `false` | Enables HTTP login for local port-forwarding. OpenShift login requires `false`. |
 | `auth.openshift.*` | Disabled | OpenShift OAuth, including the OAuth server origin, allowed groups, optional CA trust, and opt-in PKCE. |
@@ -108,6 +122,23 @@ auth:
 ```
 
 With these values the chart creates an edge-terminated Route for `kubekit.apps.example.org` and registers `https://kubekit.apps.example.org/api/auth/openshift/callback` on the OAuth service account. Users need membership in an allowed group and can access the intersection of their visible OpenShift projects and `allowedNamespaces`.
+
+Within those namespaces, every action is checked with a Kubernetes `SubjectAccessReview` for the signed-in user. The application service account still performs the action, but only if the user holds the equivalent permission in that namespace:
+
+| Action | Required permission in the namespace |
+| --- | --- |
+| List services | `list services` |
+| Read pod labels | `list pods` |
+| Start a connection test | `create jobs.batch` and `get pods/log` |
+| View test results and history | `get pods/log` |
+| NetworkPolicy topology | `list pods` and `list networkpolicies.networking.k8s.io` |
+| SealedSecrets inventory | `list sealedsecrets.bitnami.com` |
+| List debug pods | `list jobs.batch` |
+| Start a debug pod | `create jobs.batch` and `create pods/exec` |
+| Delete a debug pod | `delete jobs.batch` |
+| Open a debug terminal | `create pods/exec` |
+
+Missing permissions return 403 for direct actions, 404 for individual test results and debug pods, and omit the namespace from overviews. If the review cannot be completed, the API returns 503. Decisions are cached for up to 60 seconds. With OpenShift login enabled, the chart grants the application service account cluster-wide `create` on `subjectaccessreviews`. Local administrator sessions are not reviewed. Upgrading from chart 0.1.x removes access for OpenShift users who lack these permissions, so grant them, for example, the `edit` role in the target namespaces first.
 
 The default client ID identifies the `kubekit-oauth` service account in the release namespace. The chart renders that service account and its token Secret `kubekit-oauth-token` even when OpenShift login is disabled. When login is enabled, the deployment mounts the Secret's `token` key as its OAuth client secret. For a private OAuth CA, set `auth.openshift.caSecret` to a Secret in the release namespace and `auth.openshift.caKey` to the certificate key, which defaults to `ca.crt`. Enable `auth.openshift.pkce` only after confirming S256 support on the target cluster.
 

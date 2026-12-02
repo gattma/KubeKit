@@ -31,6 +31,7 @@ type loginSession struct {
 	Username    string
 	UserID      string
 	accessToken string
+	groups      []string // OpenShift groups, used for SubjectAccessReviews
 	projects    []string
 	verifiedAt  time.Time
 	refresh     *sessionRefresh
@@ -309,9 +310,9 @@ type accessContextKey struct{}
 func (s loginSession) accessVersion() string {
 	// Hash sorted project names rather than expose the complete OpenShift list.
 	data, _ := json.Marshal(struct {
-		Provider, ID string
-		Projects     []string
-	}{s.Provider, s.UserID, s.projects})
+		Provider, ID     string
+		Groups, Projects []string
+	}{s.Provider, s.UserID, s.groups, s.projects})
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
 }

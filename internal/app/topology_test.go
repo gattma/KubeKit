@@ -197,7 +197,7 @@ func TestTopologyAPI(t *testing.T) {
 	}
 	client := fake.NewSimpleClientset(objects...)
 	a.Client = client
-	result := a.loadTopology(context.Background(), core.ProtocolTCP, 443)
+	result := a.loadTopology(context.Background(), a.Namespaces, core.ProtocolTCP, 443)
 	if len(result.Connections) != 2 || result.Namespaces[0].PodCount != 1 || result.Connections[0].Status != "allowed" {
 		t.Fatalf("%+v", result)
 	}
@@ -223,7 +223,7 @@ func TestTopologyAPI(t *testing.T) {
 	client.PrependReactor("list", "networkpolicies", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "networking.k8s.io", Resource: "networkpolicies"}, "", fmt.Errorf("denied"))
 	})
-	result = a.loadTopology(context.Background(), core.ProtocolTCP, 443)
+	result = a.loadTopology(context.Background(), a.Namespaces, core.ProtocolTCP, 443)
 	if result.Connections[0].Status != "unknown" || len(result.Namespaces[0].Errors) != 1 {
 		t.Fatal(result)
 	}

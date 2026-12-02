@@ -104,3 +104,30 @@ roleRef:
   name: {{ .Release.Namespace }}-{{ .Release.Name }}-sealed-keys
   apiGroup: rbac.authorization.k8s.io
 {{- end }}
+
+{{- if .Values.auth.openshift.enabled }}
+---
+# OpenShift sessions: every namespace-scoped action is checked with a
+# SubjectAccessReview for the signed-in user before the ServiceAccount acts.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Namespace }}-{{ .Release.Name }}-access-review
+rules:
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ .Release.Name }}-access-review
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: ClusterRole
+  name: {{ .Release.Namespace }}-{{ .Release.Name }}-access-review
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

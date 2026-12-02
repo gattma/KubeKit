@@ -268,8 +268,9 @@ func evaluateConnection(src, dst namespaceSnapshot, protocol core.Protocol, port
 	}
 	return c
 }
-func (a *App) loadTopology(ctx context.Context, protocol core.Protocol, port int32) topology {
-	namespaces := a.requestNamespaces((&http.Request{}).WithContext(ctx))
+
+// loadTopology collects only the given, already authorized namespaces.
+func (a *App) loadTopology(ctx context.Context, namespaces []string, protocol core.Protocol, port int32) topology {
 	snapshots := make([]namespaceSnapshot, len(namespaces))
 	var wg sync.WaitGroup
 	// Bound concurrent API work even with a long namespace allowlist.
@@ -338,9 +339,14 @@ func (a *App) topologyHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	namespaces, err := a.authorizedNamespaces(r, permListPods, permListNetworkPolicies)
+	if err != nil {
+		fail(w, 503, err.Error())
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	result := a.loadTopology(ctx, protocol, int32(port))
+	result := a.loadTopology(ctx, namespaces, protocol, int32(port))
 	if r.Context().Err() != nil {
 		return
 	}

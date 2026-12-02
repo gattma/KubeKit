@@ -394,7 +394,7 @@ func TestOpenShiftHTTPIdentityAndPagination(t *testing.T) {
 		calls = 0
 		identity, err := c.Identity(context.Background(), "personal-token")
 		if mode == "success" {
-			if err != nil || len(identity.Projects) != 2 || calls != 2 {
+			if err != nil || len(identity.Projects) != 2 || calls != 2 || strings.Join(identity.Groups, ",") != "admins" {
 				t.Fatal(identity, err, calls)
 			}
 		} else if err == nil {

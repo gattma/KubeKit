@@ -142,7 +142,7 @@ KubeKit SHALL beendete Tests im Detail und Verlauf bei HTTP 2xx als „Erfolgrei
 
 ### Requirement: Umschaltbare und gespeicherte Theme-Wahl
 
-KubeKit SHALL im Login und in der App-Kopfzeile einen beschrifteten und per Tastatur bedienbaren Umschalter zwischen Hell und Dunkel anbieten. Ohne gespeicherte Wahl SHALL die Systemeinstellung gelten. Eine manuelle Wahl SHALL im Browser gespeichert und sofort auf alle geöffneten Bereiche der aktuellen Ansicht angewendet werden.
+KubeKit SHALL im Login und in der App unten links am sichtbaren Seitenrand einen per Tastatur bedienbaren Icon-Button für den Theme-Wechsel anbieten. Das Icon und der zugängliche Name SHALL das Theme anzeigen, zu dem der Button wechselt. Ohne gespeicherte Wahl SHALL die Systemeinstellung gelten. Eine manuelle Wahl SHALL im Browser gespeichert und sofort auf alle geöffneten Bereiche der aktuellen Ansicht angewendet werden.
 
 #### Scenario: Theme wechseln und Seite neu laden
 

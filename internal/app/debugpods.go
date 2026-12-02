@@ -165,8 +165,8 @@ func (d *DebugService) create(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid debug launch request")
 		return
 	}
-	if !d.app.requestAllowed(r, input.Namespace) {
-		fail(w, 403, "namespace is not allowed")
+	// A debug pod is only useful through exec, so launching requires both.
+	if !d.app.authorize(w, r, input.Namespace, permCreateJobs, permExecPods) {
 		return
 	}
 	for _, im := range d.config.Images {
@@ -274,11 +274,16 @@ func debugPodBelongs(j *batch.Job, p *core.Pod) bool {
 	return false
 }
 func (d *DebugService) inventory(w http.ResponseWriter, r *http.Request) {
+	namespaces, err := d.app.authorizedNamespaces(r, permListJobs)
+	if err != nil {
+		fail(w, 503, err.Error())
+		return
+	}
 	items := []DebugPod{}
 	failures := map[string]string{}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	for _, ns := range d.app.requestNamespaces(r) {
+	for _, ns := range namespaces {
 		jobs, err := d.app.Client.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{LabelSelector: d.selector()})
 		if err != nil {
 			failures[ns] = "Debug-Jobs konnten nicht geladen werden."
@@ -310,9 +315,16 @@ func (d *DebugService) inventory(w http.ResponseWriter, r *http.Request) {
 
 var errDebugMissing = errors.New("debug workload not found")
 
-func (d *DebugService) lookup(r *http.Request) (*batch.Job, error) {
+// lookup returns the caller's own workload. Missing permissions look like a
+// missing workload so that other users' resources are not disclosed.
+func (d *DebugService) lookup(r *http.Request, permissions ...accessPermission) (*batch.Job, error) {
 	ns, id := r.PathValue("namespace"), r.PathValue("id")
-	if !d.app.requestAllowed(r, ns) || !strings.HasPrefix(id, "kk-debug-") {
+	if !strings.HasPrefix(id, "kk-debug-") {
+		return nil, errDebugMissing
+	}
+	if allowed, err := d.app.permitted(r, ns, permissions...); err != nil {
+		return nil, err
+	} else if !allowed {
 		return nil, errDebugMissing
 	}
 	j, err := d.app.Client.BatchV1().Jobs(ns).Get(r.Context(), id, metav1.GetOptions{})
@@ -330,6 +342,8 @@ func (d *DebugService) lookup(r *http.Request) (*batch.Job, error) {
 func debugLookupError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errDebugMissing) {
 		fail(w, 404, "debug workload not found")
+	} else if errors.Is(err, errAccessUnavailable) {
+		fail(w, 503, errAccessUnavailable.Error())
 	} else {
 		fail(w, 502, "debug workload could not be read")
 	}
@@ -338,7 +352,7 @@ func (d *DebugService) delete(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
-	j, err := d.lookup(r)
+	j, err := d.lookup(r, permDeleteJobs)
 	if err != nil {
 		// Return the same missing-resource response for unknown and inaccessible IDs.
 		debugLookupError(w, err)

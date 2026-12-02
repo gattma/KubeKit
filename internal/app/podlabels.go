@@ -36,8 +36,7 @@ func validateProbeLabels(labels map[string]string) error {
 }
 func (a *App) podLabels(w http.ResponseWriter, r *http.Request) {
 	namespace := r.PathValue("namespace")
-	if !a.requestAllowed(r, namespace) {
-		fail(w, 403, "namespace is not allowed")
+	if !a.authorize(w, r, namespace, permListPods) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)

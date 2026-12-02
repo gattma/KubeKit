@@ -105,7 +105,7 @@ func (d *DebugService) terminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lookupCtx, lookupCancel := context.WithTimeout(r.Context(), 10*time.Second)
-	j, err := d.lookup(r.WithContext(lookupCtx))
+	j, err := d.lookup(r.WithContext(lookupCtx), permExecPods)
 	if err != nil {
 		lookupCancel()
 		debugLookupError(w, err)
@@ -206,7 +206,7 @@ func (d *DebugService) terminal(w http.ResponseWriter, r *http.Request) {
 			return false
 		}
 		req = req.WithContext(context.WithValue(checkCtx, accessContextKey{}, session))
-		current, err := d.lookup(req)
+		current, err := d.lookup(req, permExecPods)
 		if err != nil || current.UID != j.UID {
 			return false
 		}

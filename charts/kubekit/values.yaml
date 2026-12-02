@@ -32,7 +32,14 @@ sealedSecrets:
   operatorNamespace: ""
 
 ingress:
+  # Kubernetes only (OpenShift login uses a Route). When enabled, publicURL and
+  # tls.secretName are required and auth.allowInsecureHttp must be false.
+  enabled: false
+  # Public HTTPS origin, e.g. https://kubekit.example.org. Its hostname becomes the Ingress host.
   publicURL: ""
+  tls:
+    # Existing kubernetes.io/tls Secret in the release namespace.
+    secretName: ""
 # Required existing Secret with username and passwordHash (bcrypt) keys.
 auth:
   existingSecret: ""

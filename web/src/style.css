@@ -305,6 +305,21 @@ label:has(> :is(select, input:not([type="checkbox"], [type="radio"]))) {
 .secondary:hover:not(:disabled) {
   background: var(--accent-soft);
 }
+.theme-toggle {
+  position: fixed;
+  z-index: 2;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  left: calc(0.75rem + env(safe-area-inset-left, 0px));
+  display: grid;
+  place-items: center;
+  inline-size: var(--control-height);
+  block-size: var(--control-height);
+  padding: 0.5rem;
+}
+.theme-toggle svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
 :is(.primary, .secondary):disabled {
   border-color: var(--border);
   background: var(--surface-subtle);
@@ -1104,13 +1119,6 @@ footer {
   width: min(100%, 30rem);
   margin: clamp(1.5rem, 10vh, 6rem) auto 1rem;
   padding: clamp(1rem, 4vw, 1.75rem);
-}
-.auth-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
 }
 .auth-page form {
   border-top: 1px solid var(--border);

@@ -651,7 +651,6 @@ function Shell() {
         <header className="dashboard-heading">
           <h1 ref={heading} tabIndex={-1}>{title}</h1>
           <div className="auth-user">
-            <ThemeToggle />
             <span>{auth.username}</span>
             <button type="button" className="secondary" onClick={auth.logout}>
               Abmelden
@@ -671,6 +670,7 @@ createRoot(document.getElementById("root")!).render(
       <AuthGate>
         <Shell />
       </AuthGate>
+      <ThemeToggle />
     </ThemeProvider>
   </React.StrictMode>,
 );

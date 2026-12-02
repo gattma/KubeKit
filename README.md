@@ -68,7 +68,24 @@ kubectl -n $NAMESPACE port-forward svc/kubekit 8080:8080
 
 Mit `auth.openshift.enabled=true` erscheint zusätzlich **Mit OpenShift anmelden**. Das lokale Formular und sein Secret bleiben erforderlich und funktionieren auch bei einer OpenShift-Störung.
 
-OpenShift-Benutzer benötigen mindestens eine Gruppe aus `auth.openshift.allowedGroups`. Ihre Namespace-Sicht ist die Schnittmenge aus `allowedNamespaces` und den mit ihrem eigenen OAuth-Token sichtbaren OpenShift-Projekten. Diese Einschränkung gilt auch für direkte API-Aufrufe, Testhistorie, Topologie und SealedSecrets-Inventar. Ergebnisse innerhalb eines sichtbaren Namespace sind gemeinsam sichtbar. Aktionen führt weiterhin der Backend-ServiceAccount aus; 
+OpenShift-Benutzer benötigen mindestens eine Gruppe aus `auth.openshift.allowedGroups`. Ihre Namespace-Sicht ist die Schnittmenge aus `allowedNamespaces` und den mit ihrem eigenen OAuth-Token sichtbaren OpenShift-Projekten. Diese Einschränkung gilt auch für direkte API-Aufrufe, Testhistorie, Topologie und SealedSecrets-Inventar. Ergebnisse innerhalb eines sichtbaren Namespace sind für alle Benutzer mit Leserecht auf Pod-Logs gemeinsam sichtbar.
+
+Zusätzlich prüft das Backend jede Aktion mit einem Kubernetes-`SubjectAccessReview` für den angemeldeten Benutzer (Name, UID, Gruppen sowie `system:authenticated` und `system:authenticated:oauth`). Ausgeführt wird die Aktion weiterhin vom Backend-ServiceAccount, aber nur, wenn der Benutzer die entsprechende Kubernetes-Berechtigung im Namespace selbst besitzt:
+
+| Aktion | Benötigte Berechtigung im Namespace |
+| --- | --- |
+| Services auflisten | `list services` |
+| Pod-Labels übernehmen | `list pods` |
+| Verbindungstest starten | `create jobs.batch` und `get pods/log` |
+| Testergebnisse und Verlauf sehen | `get pods/log` |
+| NetworkPolicy-Topologie | `list pods` und `list networkpolicies.networking.k8s.io` |
+| SealedSecrets-Inventar | `list sealedsecrets.bitnami.com` |
+| Debug-Pods auflisten | `list jobs.batch` |
+| Debug-Pod starten | `create jobs.batch` und `create pods/exec` |
+| Debug-Pod löschen | `delete jobs.batch` |
+| Debug-Terminal öffnen | `create pods/exec` |
+
+Die Rolle `edit` deckt alle Aktionen ab (das SealedSecrets-Inventar nur, wenn die Rolle das CRD-Leserecht aggregiert). Mit der Rolle `view` sind nur die lesenden Aktionen erlaubt, sofern sie die genannten Ressourcen enthält. Fehlt eine Berechtigung, antwortet die API bei direkten Aktionen mit 403 und nennt die fehlende Berechtigung. Einzelne Ressourcen wie Test-IDs oder Debug-Pods erscheinen als 404, und Übersichten lassen den Namespace aus. Kann die Prüfung nicht durchgeführt werden, antwortet die API mit 503. Entscheidungen werden höchstens 60 Sekunden zwischengespeichert. Für die Prüfung erhält der ServiceAccount bei aktiviertem OpenShift-Login cluster-weit `create subjectaccessreviews`. Lokale Administrator-Sitzungen werden nicht geprüft.
 
 Private SealedSecrets-Controller-Schlüssel und **Entschlüsseln** sind ausschließlich lokalen Administrator-Sitzungen zugänglich – auch wenn ein OpenShift-Benutzer dieselben Gruppen, Namespaces oder denselben Anzeigenamen besitzt. Öffentliche Zertifikate bleiben bei aktivierter Funktion zugänglich.
 

@@ -53,6 +53,8 @@ func TestDebugClusterAcceptance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Simulated OpenShift identities do not exist in the test cluster's RBAC.
+	a.review = allowAllAccess
 	auth := testAuth(t, true)
 	c := debugTestConfig()
 	c.MaxLifetimeSeconds = 180

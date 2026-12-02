@@ -71,6 +71,7 @@ func OpenShiftConfigFromEnv() (*OpenShiftConfig, error) {
 
 type openShiftIdentity struct {
 	ID, Username string
+	Groups       []string
 	Projects     []string
 }
 type openShiftProvider interface {
@@ -205,7 +206,9 @@ func (c *openShiftClient) Identity(ctx context.Context, token string) (openShift
 	if !admitted || user.Metadata.Name == "" || user.Metadata.UID == "" {
 		return openShiftIdentity{}, errIdentityRejected
 	}
-	identity := openShiftIdentity{ID: user.Metadata.UID, Username: user.Metadata.Name, Projects: []string{}}
+	groups := append([]string{}, user.Groups...)
+	sort.Strings(groups)
+	identity := openShiftIdentity{ID: user.Metadata.UID, Username: user.Metadata.Name, Groups: groups, Projects: []string{}}
 	continuation := ""
 	seen := map[string]bool{}
 	for page := 0; page < 1000; page++ {
@@ -362,7 +365,7 @@ func (a *Auth) openShiftCallback(w http.ResponseWriter, r *http.Request) {
 		failure()
 		return
 	}
-	s := loginSession{ExpiresAt: expiry, created: now, Provider: "openshift", Username: identity.Username, UserID: identity.ID, accessToken: token.AccessToken, projects: identity.Projects, verifiedAt: verifiedAt, refresh: &sessionRefresh{}}
+	s := loginSession{ExpiresAt: expiry, created: now, Provider: "openshift", Username: identity.Username, UserID: identity.ID, accessToken: token.AccessToken, groups: identity.Groups, projects: identity.Projects, verifiedAt: verifiedAt, refresh: &sessionRefresh{}}
 	if err := a.issueSession(w, r, s); err != nil {
 		failure()
 		return
@@ -416,7 +419,7 @@ func (a *Auth) authorizedSession(r *http.Request) (loginSession, int) {
 	if !ok || current.refresh != s.refresh || !a.now().Before(current.ExpiresAt) {
 		return loginSession{}, 401
 	}
-	s.projects, s.Username, s.verifiedAt = identity.Projects, identity.Username, verifiedAt
+	s.projects, s.groups, s.Username, s.verifiedAt = identity.Projects, identity.Groups, identity.Username, verifiedAt
 	s.refresh.failedStatus = 0
 	a.sessions[key] = s
 	return s, 200

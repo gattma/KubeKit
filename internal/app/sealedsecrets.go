@@ -45,9 +45,14 @@ func (a *App) sealedInventory(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "SealedSecrets client is not configured")
 		return
 	}
+	namespaces, err := a.authorizedNamespaces(r, permListSealedSecrets)
+	if err != nil {
+		fail(w, 503, err.Error())
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	for _, namespace := range a.requestNamespaces(r) {
+	for _, namespace := range namespaces {
 		list, err := a.SealedClient.Resource(sealedSecretResource).Namespace(namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
 			result.Errors = append(result.Errors, sealedNamespaceError{namespace, err.Error()})

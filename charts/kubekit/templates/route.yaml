@@ -14,19 +14,31 @@ spec:
   tls:
     termination: edge
     insecureEdgeTerminationPolicy: Redirect
-{{- else }}
+{{- else if .Values.ingress.enabled }}
+{{- /* Never render a host-less (catch-all) or plaintext Ingress. */}}
+{{- if .Values.auth.allowInsecureHttp }}{{ fail "ingress.enabled requires auth.allowInsecureHttp=false" }}{{ end }}
+{{- $publicURL := required "ingress.publicURL is required when ingress.enabled=true" .Values.ingress.publicURL }}
+{{- if not (regexMatch `^https://[^/?#@:[:space:]]+(:[0-9]+)?/?$` $publicURL) }}{{ fail "ingress.publicURL must be an HTTPS origin such as https://kubekit.example.org" }}{{ end }}
+{{- $host := (urlParse $publicURL).hostname }}
+{{- if not (regexMatch `^([a-z0-9]([-a-z0-9]*[a-z0-9])?\.)+[a-z]([-a-z0-9]*[a-z0-9])?$` $host) }}{{ fail "ingress.publicURL must use a lowercase, fully qualified DNS hostname (no IP address or wildcard)" }}{{ end }}
+{{- $tlsSecret := required "ingress.tls.secretName is required when ingress.enabled=true" .Values.ingress.tls.secretName }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ .Release.Name }}
   annotations:
     kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
     nginx.ingress.kubernetes.io/proxy-body-size: 10m
     nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
 spec:
+  tls:
+    - hosts:
+        - {{ $host | quote }}
+      secretName: {{ $tlsSecret | quote }}
   rules:
-    - host: {{ .Values.ingress.publicURL | quote }}
+    - host: {{ $host | quote }}
       http:
         paths:
           - path: /

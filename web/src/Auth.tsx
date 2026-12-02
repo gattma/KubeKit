@@ -12,7 +12,6 @@ import {
   advanceAuthEpoch,
   setAccessVersion,
 } from "./authFetch";
-import { ThemeToggle } from "./Theme";
 
 type Session = {
   username: string;
@@ -297,12 +296,9 @@ export function AuthGate({ children }: { children: ReactNode }) {
     );
   return (
     <main className="auth-page">
-      <div className="auth-heading">
-        <div className="brand">
-          <img src="/kubekit.svg" width="40" height="40" alt="" />
-          <span>KubeKit</span>
-        </div>
-        <ThemeToggle />
+      <div className="brand">
+        <img src="/kubekit.svg" width="40" height="40" alt="" />
+        <span>KubeKit</span>
       </div>
       <h1>Anmelden</h1>
       <p className="muted">Mit dem Administrator-Zugang anmelden.</p>

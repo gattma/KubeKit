@@ -59,6 +59,9 @@ type App struct {
 	results                 map[string]Result
 	active                  int
 	ctx                     context.Context
+	// review overrides the SubjectAccessReview client (tests); nil uses Client.
+	review      accessReviewFunc
+	accessCache *accessCache
 }
 
 func New(ctx context.Context, client kubernetes.Interface, namespaces []string, image, domain string) (*App, error) {
@@ -78,7 +81,7 @@ func New(ctx context.Context, client kubernetes.Interface, namespaces []string, 
 		}
 	}
 	sort.Strings(clean)
-	return &App{Client: client, Namespaces: clean, Image: image, ClusterDomain: domain, results: map[string]Result{}, ctx: ctx}, nil
+	return &App{Client: client, Namespaces: clean, Image: image, ClusterDomain: domain, results: map[string]Result{}, ctx: ctx, accessCache: newAccessCache()}, nil
 }
 func (a *App) allowed(n string) bool {
 	for _, v := range a.Namespaces {
@@ -299,8 +302,7 @@ func (a *App) Handler(static string) http.Handler {
 	})
 	mux.HandleFunc("GET /api/namespaces/{namespace}/services", func(w http.ResponseWriter, r *http.Request) {
 		n := r.PathValue("namespace")
-		if !a.requestAllowed(r, n) {
-			fail(w, 403, "namespace is not allowed")
+		if !a.authorize(w, r, n, permListServices) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -344,8 +346,9 @@ func (a *App) Handler(static string) http.Handler {
 			fail(w, 400, "expected one JSON object")
 			return
 		}
-		if !a.requestAllowed(r, req.Namespace) {
-			fail(w, 403, "namespace is not allowed")
+		// Starting a test needs the user's own Job permission and access to the
+		// probe output it returns.
+		if !a.authorize(w, r, req.Namespace, permCreateJobs, permReadPodLogs) {
 			return
 		}
 		if err := a.validate(&req); err != nil {
@@ -383,14 +386,28 @@ func (a *App) Handler(static string) http.Handler {
 		respond(w, 202, result)
 	})
 	mux.HandleFunc("GET /api/tests", func(w http.ResponseWriter, r *http.Request) {
+		// Results are probe Pod log output; reviews run outside the lock.
 		a.mu.Lock()
-		items := make([]Result, 0, len(a.results))
+		all := make([]Result, 0, len(a.results))
 		for _, v := range a.results {
-			if a.requestAllowed(r, v.Request.Namespace) {
+			all = append(all, v)
+		}
+		a.mu.Unlock()
+		visible, err := a.authorizedNamespaces(r, permReadPodLogs)
+		if err != nil {
+			fail(w, 503, err.Error())
+			return
+		}
+		allowed := map[string]bool{}
+		for _, n := range visible {
+			allowed[n] = true
+		}
+		items := make([]Result, 0, len(all))
+		for _, v := range all {
+			if allowed[v.Request.Namespace] {
 				items = append(items, v)
 			}
 		}
-		a.mu.Unlock()
 		sort.Slice(items, func(i, j int) bool { return items[i].Created.After(items[j].Created) })
 		respond(w, 200, items)
 	})
@@ -398,7 +415,14 @@ func (a *App) Handler(static string) http.Handler {
 		a.mu.Lock()
 		v, ok := a.results[r.PathValue("id")]
 		a.mu.Unlock()
-		if !ok || !a.requestAllowed(r, v.Request.Namespace) {
+		if !ok {
+			fail(w, 404, "test not found")
+			return
+		}
+		if allowed, err := a.permitted(r, v.Request.Namespace, permReadPodLogs); err != nil {
+			fail(w, 503, err.Error())
+			return
+		} else if !allowed {
 			fail(w, 404, "test not found")
 			return
 		}
