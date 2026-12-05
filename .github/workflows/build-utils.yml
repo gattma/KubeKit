@@ -1,0 +1,82 @@
+name: Build Utility Images
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'container/Containerfile.debug-curl'
+      - 'container/Containerfile.probe'
+      - '.github/workflows/build-utils.yml'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Welcher Utility-Container soll gebaut werden?'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - debug-curl
+          - probe
+
+env:
+  REGISTRY: ghcr.io
+  BASE_IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-utils:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: debug-curl
+            file: ./container/debug/Containerfile.debug-curl
+          - name: probe
+            file: ./container/debug/Containerfile.probe
+
+    # Baut bei Push immer beide; bei manuellem Start nur das ausgewählte Target (oder 'all')
+    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.target == 'all' || github.event.inputs.target == matrix.name }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract base image version
+        id: base
+        run: |
+          VERSION=$(grep -i '^FROM ' "${{ matrix.file }}" | head -n 1 | sed -E 's/^FROM [^:]+:([^@[:space:]]+).*/\1/I')
+          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata for ${{ matrix.name }}
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.BASE_IMAGE_NAME }}-${{ matrix.name }}
+          tags: |
+            type=raw,value=${{ steps.base.outputs.version }}
+            type=sha,prefix=sha-
+            type=raw,value=latest
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push ${{ matrix.name }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ./container/debug
+          file: ${{ matrix.file }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
