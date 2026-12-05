@@ -95,7 +95,10 @@ export function PodLabels({
       <p className="muted">
         Eigene Labels hinzufügen oder Labels eines Pods in{" "}
         {namespace || "dem Quell-Namespace"} übernehmen. Bei gleichen Schlüsseln
-        überschreibt die Übernahme den bisherigen Wert.
+        überschreibt die Übernahme den bisherigen Wert. Erlaubt sind nur Labels,
+        die genau so an einem Pod im Quell-Namespace gesetzt sind, oder
+        Schlüssel, die der Administrator freigegeben hat. Service-Mesh-Labels
+        sind ohne Freigabe gesperrt.
       </p>
       <label>
         Labels von Pod übernehmen

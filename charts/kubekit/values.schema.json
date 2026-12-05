@@ -15,6 +15,21 @@
         }
       }
     },
+    "probeLabels": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allowedKeyPatterns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 317,
+            "pattern": "^\\S+$"
+          }
+        }
+      }
+    },
     "ingress": {
       "type": "object",
       "properties": {

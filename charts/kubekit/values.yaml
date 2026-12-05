@@ -6,6 +6,11 @@ imagePullSecrets: []
 allowedNamespaces: []
 curlImage: kubekit-probe:0.1.0
 clusterDomain: cluster.local
+# Connection-test pod labels must exist on a Pod in the source namespace unless
+# their key matches one of these glob patterns (`*` does not match `/`), e.g.
+#   allowedKeyPatterns: ["policy.liwest.at/egressip", "policy.liwest.at/*"]
+probeLabels:
+  allowedKeyPatterns: []
 debugPods:
   enabled: false
   maxLifetimeSeconds: 7200

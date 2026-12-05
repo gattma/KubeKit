@@ -26,6 +26,7 @@ import (
 )
 
 const marker = "\n__CONNECTION_MASTER_METRICS__"
+const probeNeverReady core.PodConditionType = "connection-master/probe-never-ready"
 
 type Request struct {
 	Labels         map[string]string `json:"labels,omitempty"`
@@ -55,10 +56,14 @@ type App struct {
 	Namespaces              []string
 	Image                   string
 	ClusterDomain           string
-	mu                      sync.Mutex
-	results                 map[string]Result
-	active                  int
-	ctx                     context.Context
+	// APIServiceHost is the Kubernetes API Service IP (KUBERNETES_SERVICE_HOST).
+	APIServiceHost string
+	// ProbeLabelPatterns are Helm-approved glob patterns for probe label keys.
+	ProbeLabelPatterns []string
+	mu                 sync.Mutex
+	results            map[string]Result
+	active             int
+	ctx                context.Context
 	// review overrides the SubjectAccessReview client (tests); nil uses Client.
 	review      accessReviewFunc
 	accessCache *accessCache
@@ -99,6 +104,9 @@ func (a *App) validate(r *Request) error {
 	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Fragment != "" || len(r.URL) > 4096 {
 		return errors.New("provide an HTTP(S) URL without credentials or fragment")
 	}
+	if err := a.checkTarget(u.Hostname()); err != nil {
+		return err
+	}
 	if r.Method == "" {
 		r.Method = "GET"
 	}
@@ -114,7 +122,7 @@ func (a *App) validate(r *Request) error {
 	if r.ConnectTimeout < 1 || r.Timeout < 1 || r.Timeout > 60 || r.ConnectTimeout > r.Timeout {
 		return errors.New("timeouts must be between 1 and 60 seconds; connection timeout must not exceed total timeout")
 	}
-	return validateProbeLabels(r.Labels)
+	return a.validateProbeLabels(r.Labels)
 }
 func ptr[T any](v T) *T { return &v }
 func (a *App) job(id string, r Request) *batch.Job {
@@ -143,6 +151,9 @@ func (a *App) job(id string, r Request) *batch.Job {
 				Spec: core.PodSpec{
 					RestartPolicy:                core.RestartPolicyNever,
 					AutomountServiceAccountToken: ptr(false),
+					// Never satisfied: probes with copied labels must not become
+					// Ready endpoints of Services that select those labels.
+					ReadinessGates: []core.PodReadinessGate{{ConditionType: probeNeverReady}},
 					SecurityContext: &core.PodSecurityContext{
 						RunAsNonRoot:   ptr(true),
 						SeccompProfile: &core.SeccompProfile{Type: core.SeccompProfileTypeRuntimeDefault},
@@ -354,6 +365,19 @@ func (a *App) Handler(static string) http.Handler {
 		if err := a.validate(&req); err != nil {
 			fail(w, 400, err.Error())
 			return
+		}
+		if len(req.Labels) > 0 {
+			// The label check reveals which labels exist on the namespace's Pods.
+			if !a.authorize(w, r, req.Namespace, permListPods) {
+				return
+			}
+			if err := a.checkProbeLabelSources(r.Context(), req.Namespace, req.Labels); errors.Is(err, errProbeLabelLookup) {
+				fail(w, 502, err.Error())
+				return
+			} else if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
 		}
 		idBytes := make([]byte, 12)
 		if _, err := rand.Read(idBytes); err != nil {

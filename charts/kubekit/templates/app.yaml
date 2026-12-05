@@ -102,6 +102,8 @@ spec:
               value: {{ .Values.curlImage | quote }}
             - name: CLUSTER_DOMAIN
               value: {{ .Values.clusterDomain | quote }}
+            - name: PROBE_LABEL_ALLOWED_KEY_PATTERNS
+              value: {{ .Values.probeLabels.allowedKeyPatterns | default list | toJson | quote }}
           {{- if .Values.sealedSecrets.enabled }}
             - name: SEALED_SECRETS_ENABLED
               value: "true"

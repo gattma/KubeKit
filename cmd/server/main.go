@@ -50,6 +50,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	a.APIServiceHost = os.Getenv("KUBERNETES_SERVICE_HOST")
+	if a.ProbeLabelPatterns, err = app.ParseProbeLabelPatterns(os.Getenv("PROBE_LABEL_ALLOWED_KEY_PATTERNS")); err != nil {
+		log.Fatal(err)
+	}
 	debugConfig, err := app.DebugConfigFromEnv()
 	if err != nil {
 		log.Fatal(err)

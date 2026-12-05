@@ -4,7 +4,7 @@ KubeKit führt HTTP-/HTTPS-Verbindungstests aus Kubernetes- und OpenShift-Namesp
 
 Neben den Verbindungstests bietet KubeKit eine NetworkPolicy-Analyse, einen Browser-Editor für SealedSecrets und – optional – persönliche Debug-Pods mit interaktivem Browser-Terminal.
 
-> **Sicherheit:** KubeKit verwendet die Berechtigungen seines Backend-ServiceAccounts. Verbindungstests können aus freigegebenen Namespaces beliebige HTTP-Ziele erreichen. SealedSecrets-Schlüssel können Daten des gesamten Controllers entschlüsseln. Die Anwendung ist für vertrauenswürdige Administratoren vorgesehen und sollte nicht ohne zusätzliche Zugriffskontrolle öffentlich erreichbar sein.
+> **Sicherheit:** KubeKit verwendet die Berechtigungen seines Backend-ServiceAccounts. Verbindungstests können aus freigegebenen Namespaces beliebige HTTP-Ziele erreichen; nur Metadaten-, Link-Local-, Loopback- und Kubernetes-API-Adressen sind gesperrt (siehe [Ziele und Pod-Labels von Verbindungstests](#ziele-und-pod-labels-von-verbindungstests)). SealedSecrets-Schlüssel können Daten des gesamten Controllers entschlüsseln. Die Anwendung ist für vertrauenswürdige Administratoren vorgesehen und sollte nicht ohne zusätzliche Zugriffskontrolle öffentlich erreichbar sein.
 
 ## Schnellstart
 
@@ -76,7 +76,7 @@ Zusätzlich prüft das Backend jede Aktion mit einem Kubernetes-`SubjectAccessRe
 | --- | --- |
 | Services auflisten | `list services` |
 | Pod-Labels übernehmen | `list pods` |
-| Verbindungstest starten | `create jobs.batch` und `get pods/log` |
+| Verbindungstest starten | `create jobs.batch` und `get pods/log`, mit Pod-Labels zusätzlich `list pods` |
 | Testergebnisse und Verlauf sehen | `get pods/log` |
 | NetworkPolicy-Topologie | `list pods` und `list networkpolicies.networking.k8s.io` |
 | SealedSecrets-Inventar | `list sealedsecrets.bitnami.com` |
@@ -88,6 +88,27 @@ Zusätzlich prüft das Backend jede Aktion mit einem Kubernetes-`SubjectAccessRe
 Die Rolle `edit` deckt alle Aktionen ab (das SealedSecrets-Inventar nur, wenn die Rolle das CRD-Leserecht aggregiert). Mit der Rolle `view` sind nur die lesenden Aktionen erlaubt, sofern sie die genannten Ressourcen enthält. Fehlt eine Berechtigung, antwortet die API bei direkten Aktionen mit 403 und nennt die fehlende Berechtigung. Einzelne Ressourcen wie Test-IDs oder Debug-Pods erscheinen als 404, und Übersichten lassen den Namespace aus. Kann die Prüfung nicht durchgeführt werden, antwortet die API mit 503. Entscheidungen werden höchstens 60 Sekunden zwischengespeichert. Für die Prüfung erhält der ServiceAccount bei aktiviertem OpenShift-Login cluster-weit `create subjectaccessreviews`. Lokale Administrator-Sitzungen werden nicht geprüft.
 
 Private SealedSecrets-Controller-Schlüssel und **Entschlüsseln** sind ausschließlich lokalen Administrator-Sitzungen zugänglich – auch wenn ein OpenShift-Benutzer dieselben Gruppen, Namespaces oder denselben Anzeigenamen besitzt. Öffentliche Zertifikate bleiben bei aktivierter Funktion zugänglich.
+
+## Ziele und Pod-Labels von Verbindungstests
+
+**Gesperrte Ziele:** Das Backend lehnt URLs mit 400 ab, deren Host auf einer festen Sperrliste steht:
+- Cloud-Metadaten: `169.254.0.0/16` (u. a. `169.254.169.254`), `fd00:ec2::254`, `100.100.100.200`, `metadata`, `metadata.google.internal`, `metadata.goog`, `instance-data`, `instance-data.ec2.internal`
+- Link-Local `fe80::/10`, Loopback (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) und `0.0.0.0/8`, `::`
+- die Kubernetes-API (`kubernetes`, `kubernetes.default`, `kubernetes.default.svc[.<clusterDomain>]`, dieselben Namen für `openshift` sowie die Service-IP aus `KUBERNETES_SERVICE_HOST`)
+- IP-Adressen in ungewöhnlicher Schreibweise (z. B. `2852039166`, `0xa9fea9fe`, `0169.254.169.254`) und in IPv6 eingebettete IPv4-Adressen der Sperrliste
+
+Hostnamen werden dabei nicht aufgelöst, weil der Probe-Pod DNS im Quell-Namespace auflöst. Ein Name, der auf eine gesperrte Adresse zeigt (z. B. `169.254.169.254.nip.io`), wird deshalb nicht erkannt. Den Zugriff auf Cloud-Metadaten sollte zusätzlich die Node- oder Netzwerkebene verhindern. Redirects folgt der Probe nicht.
+
+**Pod-Labels:** Ein Label ist nur erlaubt, wenn es mit demselben Schlüssel und Wert an einem Pod im Quell-Namespace gesetzt ist, den nicht KubeKit erzeugt hat, oder wenn sein Schlüssel einem Muster aus `probeLabels.allowedKeyPatterns` entspricht. Muster sind Globs, `*` passt auf beliebige Zeichen außer `/`:
+
+```yaml
+probeLabels:
+  allowedKeyPatterns:
+    - policy.liwest.at/egressip
+    - policy.liwest.at/*
+```
+
+Labels, die das Service-Mesh steuern (`sidecar.istio.io/*`, `istio.io/*`, `istio-injection`, `linkerd.io/*`, `kuma.io/*`, `consul.hashicorp.com/*`), sind auch dann gesperrt, wenn ein Pod sie trägt, außer ein Muster gibt sie frei. Tracking- und Job-Labels (`connection-master/*`, `batch.kubernetes.io/*`, `job-name`, `controller-uid`) sind immer gesperrt. Probe-Pods haben ein Readiness-Gate, das nie erfüllt wird. Sie werden deshalb nie Ready und erhalten keinen Traffic von Services, deren Selektor ihre Labels trifft.
 
 ## SealedSecrets bearbeiten
 

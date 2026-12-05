@@ -93,6 +93,7 @@ The full set of defaults is in [values.yaml](values.yaml).
 | `imagePullSecrets` | `[]` | Application pull secrets, as `[{name: registry-credentials}]`. Create them in the release namespace. |
 | `curlImage` | `kubekit-probe:0.1.0` | Image used by probe Jobs. For private registries, configure pull credentials on the default service account in each target namespace. |
 | `clusterDomain` | `cluster.local` | DNS suffix used for in-cluster service names. |
+| `probeLabels.allowedKeyPatterns` | `[]` | Glob patterns for connection-test label keys that are allowed even if no Pod in the source namespace carries the label, e.g. `policy.liwest.at/*`. `*` does not match `/`. |
 | `resources` | Requests `50m` CPU and `64Mi` RAM, limits `500m` CPU and `256Mi` RAM | CPU and memory settings for the application container. |
 | `ingress.enabled` | `false` | Renders an HTTPS-only NGINX Ingress on Kubernetes. Requires `ingress.publicURL`, `ingress.tls.secretName`, and `auth.allowInsecureHttp: false`. |
 | `ingress.publicURL` | `""` | Public HTTPS origin, such as `https://kubekit.example.org`. Its hostname is the Ingress host or the OpenShift Route host. |
@@ -102,6 +103,12 @@ The full set of defaults is in [values.yaml](values.yaml).
 | `auth.openshift.*` | Disabled | OpenShift OAuth, including the OAuth server origin, allowed groups, optional CA trust, and opt-in PKCE. |
 | `debugPods.*` | Disabled | Approved image catalog, lifetime, cleanup retention, and debug image pull secrets. |
 | `sealedSecrets.*` | Disabled | SealedSecrets editor and the namespace where the controller stores its keys. |
+
+## Connection-test targets and labels
+
+Connection tests reject URLs whose host is on a fixed blocklist: cloud metadata addresses and names (`169.254.0.0/16`, `fd00:ec2::254`, `100.100.100.200`, `metadata`, `metadata.google.internal`, `metadata.goog`, `instance-data`, `instance-data.ec2.internal`), link-local, loopback and unspecified addresses (including `localhost` and `*.localhost`), the Kubernetes API Service names and IP, and IP addresses in non-canonical or IPv6-embedded notation. DNS names are not resolved, so a name that points to a blocked address is not detected; block metadata access at the node or network level as well.
+
+A probe label is accepted only if a Pod in the source namespace that KubeKit did not create has the same key and value, or if its key matches `probeLabels.allowedKeyPatterns`. Service-mesh labels (`sidecar.istio.io/*`, `istio.io/*`, `istio-injection`, `linkerd.io/*`, `kuma.io/*`, `consul.hashicorp.com/*`) also require a matching pattern. Probe Pods carry a readiness gate that is never satisfied, so they never receive Service traffic.
 
 ## Optional features
 
@@ -129,7 +136,7 @@ Within those namespaces, every action is checked with a Kubernetes `SubjectAcces
 | --- | --- |
 | List services | `list services` |
 | Read pod labels | `list pods` |
-| Start a connection test | `create jobs.batch` and `get pods/log` |
+| Start a connection test | `create jobs.batch` and `get pods/log`, plus `list pods` when labels are set |
 | View test results and history | `get pods/log` |
 | NetworkPolicy topology | `list pods` and `list networkpolicies.networking.k8s.io` |
 | SealedSecrets inventory | `list sealedsecrets.bitnami.com` |
