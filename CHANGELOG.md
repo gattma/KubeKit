@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.3](https://github.com/gattma/KubeKit/compare/v0.2.2...v0.2.3) (2026-12-09)
+
+
+### Features
+
+* improve sealed secrets view ([4632483](https://github.com/gattma/KubeKit/commit/46324833e1f21b03ea111a8ed11b6e6729a3ebc7))
+
 ## [0.2.2](https://github.com/gattma/KubeKit/compare/v0.2.1...v0.2.2) (2026-12-09)
 
 
