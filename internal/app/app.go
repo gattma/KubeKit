@@ -23,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 )
 
 const marker = "\n__CONNECTION_MASTER_METRICS__"
@@ -52,6 +53,10 @@ type App struct {
 	SealedEnabled           bool
 	SealedOperatorNamespace string
 	SealedClient            dynamic.Interface
+	sealedMetadata          metadata.Interface
+	sealedSummaryFallback   dynamic.Interface
+	sealedSummaryReview     accessReviewFunc
+	sealedInventorySlots    chan struct{}
 	Client                  kubernetes.Interface
 	Namespaces              []string
 	Image                   string
@@ -306,6 +311,7 @@ func (a *App) Handler(static string) http.Handler {
 	mux.HandleFunc("GET /api/sealed-secrets", a.sealedInventory)
 	mux.HandleFunc("GET /api/sealed-secrets/certificates", a.sealedCertificates)
 	mux.HandleFunc("GET /api/sealed-secrets/keys", a.sealedPrivateKeys)
+	mux.HandleFunc("GET /api/sealed-secrets/{namespace}/{name}", a.sealedDetail)
 	mux.HandleFunc("GET /api/network-policy-topology", a.topologyHandler)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /api/namespaces", func(w http.ResponseWriter, r *http.Request) {

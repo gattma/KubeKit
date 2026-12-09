@@ -11,7 +11,7 @@ import (
 
 	authorization "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
+	authorizationclient "k8s.io/client-go/kubernetes/typed/authorization/v1"
 )
 
 // accessPermission is the native Kubernetes permission a KubeKit action
@@ -69,13 +69,13 @@ func reviewGroups(groups []string) []string {
 // subjectAccessReview asks the API server as the backend ServiceAccount. A
 // SelfSubjectAccessReview with the user's token would be evaluated within the
 // token's narrow OAuth scopes and deny every real action.
-func subjectAccessReview(client kubernetes.Interface) accessReviewFunc {
+func subjectAccessReview(client authorizationclient.SubjectAccessReviewInterface) accessReviewFunc {
 	return func(ctx context.Context, s loginSession, namespace string, p accessPermission) (bool, error) {
 		review := &authorization.SubjectAccessReview{Spec: authorization.SubjectAccessReviewSpec{
 			User: s.Username, UID: s.UserID, Groups: reviewGroups(s.groups),
 			ResourceAttributes: &authorization.ResourceAttributes{Namespace: namespace, Verb: p.Verb, Group: p.Group, Resource: p.Resource, Subresource: p.Subresource},
 		}}
-		result, err := client.AuthorizationV1().SubjectAccessReviews().Create(ctx, review, metav1.CreateOptions{})
+		result, err := client.Create(ctx, review, metav1.CreateOptions{})
 		if err != nil || result == nil {
 			return false, errAccessUnavailable
 		}
@@ -135,6 +135,10 @@ func (c *accessCache) put(k accessCacheKey, allowed bool) {
 // reviewAccess checks permissions for OpenShift sessions only. Callers must
 // already have checked namespace visibility with requestAllowed.
 func (a *App) reviewAccess(r *http.Request, namespace string, permissions ...accessPermission) (accessPermission, bool, error) {
+	return a.reviewAccessWith(r, nil, namespace, permissions...)
+}
+
+func (a *App) reviewAccessWith(r *http.Request, review accessReviewFunc, namespace string, permissions ...accessPermission) (accessPermission, bool, error) {
 	s, ok := r.Context().Value(accessContextKey{}).(loginSession)
 	if !ok || s.Provider != "openshift" {
 		return accessPermission{}, true, nil
@@ -142,9 +146,11 @@ func (a *App) reviewAccess(r *http.Request, namespace string, permissions ...acc
 	if a.accessCache == nil || a.Client == nil || s.Username == "" {
 		return accessPermission{}, false, errAccessUnavailable
 	}
-	review := a.review
+	if a.review != nil {
+		review = a.review
+	}
 	if review == nil {
-		review = subjectAccessReview(a.Client)
+		review = subjectAccessReview(a.Client.AuthorizationV1().SubjectAccessReviews())
 	}
 	groups := strings.Join(reviewGroups(s.groups), "\n")
 	for _, p := range permissions {

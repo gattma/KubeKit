@@ -18,9 +18,10 @@ import {
 import { YAMLEditor } from "./YAMLEditor";
 import { secretYAML, parseSecretYAML, resealSecretYAML } from "./secretYAML";
 
+type InventoryItem = { name: string; namespace: string };
 type Inventory = {
   enabled: boolean;
-  items: SealedManifest[];
+  items: InventoryItem[];
   errors: { namespace: string; error: string }[];
 };
 type FeedbackArea = "inventory" | "decrypt" | "encrypt" | "export";
@@ -38,12 +39,13 @@ async function get<T>(path: string, signal: AbortSignal): Promise<T> {
     );
   return r.json();
 }
-const identity = (m: SealedManifest) =>
-  `${m.metadata.namespace}/${m.metadata.name}`;
+const identity = (item: InventoryItem) => `${item.namespace}/${item.name}`;
 export function SealedSecrets() {
   const { canDecrypt } = useAuth();
   const [inventory, setInventory] = useState<Inventory>();
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState<InventoryItem>();
+  const [current, setCurrent] = useState<SealedManifest>();
+  const [detailError, setDetailError] = useState("");
   const [namespace, setNamespace] = useState("");
   const [certs, setCerts] = useState<Certificate[]>([]);
   const [chosenCert, setChosenCert] = useState("");
@@ -55,6 +57,7 @@ export function SealedSecrets() {
   const [busy, setBusy] = useState<Feedback>();
   const operation = useRef(0),
     pending = useRef<AbortController | null>(null);
+  const pendingDetail = useRef<AbortController | null>(null);
   function clear() {
     operation.current++;
     pending.current?.abort();
@@ -69,22 +72,35 @@ export function SealedSecrets() {
     () => () => {
       operation.current++;
       pending.current?.abort();
+      pendingDetail.current?.abort();
     },
     [],
   );
-  async function refresh() {
+  function clearSelection() {
     clear();
+    pendingDetail.current?.abort();
+    pendingDetail.current = null;
+    setSelected(undefined);
+    setCurrent(undefined);
+    setDetailError("");
+  }
+  async function refresh() {
+    clearSelection();
     setCerts([]);
     setChosenCert("");
     setInventory(undefined);
-    setSelected("");
     setBusy({ area: "inventory", text: "SealedSecrets werden geladen …" });
     const token = operation.current,
       controller = new AbortController();
     pending.current = controller;
     try {
-      const result = await get<Inventory>("", controller.signal);
-      if (token === operation.current) setInventory(result);
+      const result = await get<Inventory>("?view=summary", controller.signal);
+      if (token === operation.current) {
+        setInventory(result);
+        setNamespace((previous) =>
+          result.items.some((item) => item.namespace === previous) ? previous : "",
+        );
+      }
     } catch (e) {
       if (token === operation.current) setError({ area: "inventory", text: String(e) });
     } finally {
@@ -95,13 +111,28 @@ export function SealedSecrets() {
     void refresh();
   }, []);
   const items = (inventory?.items || []).filter(
-    (m) => !namespace || m.metadata.namespace === namespace,
+    (item) => !namespace || item.namespace === namespace,
   );
-  const current = items.find((m) => identity(m) === selected);
+  const selectedID = selected && identity(selected);
   const cert = certs.find((c) => c.name === chosenCert);
   const namespaces = [
-    ...new Set(inventory?.items.map((m) => m.metadata.namespace) || []),
+    ...new Set(inventory?.items.map((item) => item.namespace) || []),
   ].sort();
+  async function select(item: InventoryItem) {
+    clearSelection();
+    setSelected(item);
+    const controller = new AbortController();
+    pendingDetail.current = controller;
+    try {
+      const path = `/${encodeURIComponent(item.namespace)}/${encodeURIComponent(item.name)}`;
+      const manifest = await get<SealedManifest>(path, controller.signal);
+      if (!controller.signal.aborted) setCurrent(manifest);
+    } catch (e) {
+      if (!controller.signal.aborted) setDetailError(String(e));
+    } finally {
+      if (pendingDetail.current === controller) pendingDetail.current = null;
+    }
+  }
   async function decrypt() {
     if (!current) return;
     clear();
@@ -270,9 +301,8 @@ export function SealedSecrets() {
                     aria-label="SealedSecrets Namespace"
                     value={namespace}
                     onChange={(e) => {
-                      clear();
+                      clearSelection();
                       setNamespace(e.target.value);
-                      setSelected("");
                     }}
                   >
                     <option value="">Alle konfigurierten Namespaces</option>
@@ -317,22 +347,16 @@ export function SealedSecrets() {
               </p>
             ) : (
               <ul className="sealed-list">
-                {items.map((m) => (
-                  <li key={identity(m)}>
+                {items.map((item) => (
+                  <li key={identity(item)}>
                     <button
-                      className={selected === identity(m) ? "selected" : ""}
-                      aria-pressed={selected === identity(m)}
-                      onClick={() => {
-                        clear();
-                        setSelected(identity(m));
-                      }}
+                      type="button"
+                      className={selectedID === identity(item) ? "selected" : ""}
+                      aria-pressed={selectedID === identity(item)}
+                      onClick={() => void select(item)}
                     >
-                      <strong>{m.metadata.name}</strong>
-                      <span>{m.metadata.namespace}</span>
-                      <small>
-                        {Object.keys(m.spec?.encryptedData || {}).join(", ") ||
-                          "Keine encryptedData-Felder"}
-                      </small>
+                      <strong>{item.name}</strong>
+                      <span>{item.namespace}</span>
                     </button>
                   </li>
                 ))}
@@ -343,8 +367,14 @@ export function SealedSecrets() {
         {inventory?.enabled && (
           <section className="sealed-editor form-layout">
             <h2>
-              {current ? current.metadata.name : "SealedSecret auswählen"}
+              {selected?.name ?? "SealedSecret auswählen"}
             </h2>
+            {selected && !current && !detailError && (
+              <p role="status">Manifest wird geladen …</p>
+            )}
+            {detailError && (
+              <p role="alert" className="error">{detailError}</p>
+            )}
             {current && (
               <>
                 <p className="muted">
@@ -453,7 +483,7 @@ export function SealedSecrets() {
                     ) : (
                       <>
                         <YAMLEditor
-                          key={selected}
+                          key={selectedID}
                           value={draft}
                           onChange={changeDraft}
                           readOnly={!!busy}

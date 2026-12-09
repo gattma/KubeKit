@@ -231,7 +231,7 @@ func TestRestrictedAggregateCollection(t *testing.T) {
 	application := testApp(t)
 	manifest := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "bitnami.com/v1alpha1", "kind": "SealedSecret", "metadata": map[string]interface{}{"name": "sealed", "namespace": "team-a"}}}
 	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{sealedSecretResource: "SealedSecretList"}, manifest)
-	application.ConfigureSealedSecrets(dynamicClient, "operator")
+	application.configureSealedSecrets(dynamicClient, nil, "operator")
 	client := fake.NewSimpleClientset(&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}}, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-b"}})
 	application.Client = client
 	h := a.Wrap(application.Handler(t.TempDir()))

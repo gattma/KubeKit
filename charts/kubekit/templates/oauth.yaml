@@ -3,7 +3,7 @@ kind: ServiceAccount
 metadata:
   name: kubekit-oauth
   annotations:
-    serviceaccounts.openshift.io/oauth-redirecturi.main: {{ printf "%s/api/auth/openshift/callback" (trimSuffix "/" .Values.ingress.publicURL) | quote }}
+    serviceaccounts.openshift.io/oauth-redirecturi.main: {{ printf "%s/api/auth/openshift/callback" (trimSuffix "/" .Values.auth.openshift.publicURL) | quote }}
 ---
 apiVersion: v1
 kind: Secret

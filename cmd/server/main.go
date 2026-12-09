@@ -14,7 +14,6 @@ import (
 
 	"connection-master/internal/app"
 	"k8s.io/apimachinery/pkg/util/validation"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -70,11 +69,9 @@ func main() {
 		if namespace == "" || len(validation.IsDNS1123Label(namespace)) > 0 {
 			log.Fatal("SEALED_SECRETS_OPERATOR_NAMESPACE must be a valid namespace")
 		}
-		sealedClient, err := dynamic.NewForConfig(cfg)
-		if err != nil {
+		if err := a.ConfigureSealedSecrets(cfg, namespace); err != nil {
 			log.Fatal(err)
 		}
-		a.ConfigureSealedSecrets(sealedClient, namespace)
 	}
 	server := &http.Server{Addr: app.Env("LISTEN_ADDR", ":8080"), Handler: auth.Wrap(a.Handler(app.Env("STATIC_DIR", "web/dist"))), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {

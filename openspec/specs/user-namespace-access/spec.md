@@ -36,7 +36,7 @@ The backend SHALL revalidate OpenShift identity, group admission, and project vi
 - **THEN** the application session is invalidated and the request returns 401
 
 ### Requirement: Namespace checks on direct operations
-The backend SHALL enforce the request's authorized namespaces for service lists, pod-label lists, and new test source namespaces, including direct API calls. Unauthorized namespace operations SHALL return 403 without starting jobs. Authorized operations SHALL continue to use the backend ServiceAccount and existing functional validation.
+The backend SHALL enforce the request's authorized namespaces for service lists, pod-label lists, and new test source namespaces, including direct API calls. Unauthorized namespace operations SHALL return 403 without starting jobs. For OpenShift sessions, authorized namespaces SHALL additionally pass the per-action Kubernetes authorization before any operation. Authorized operations SHALL continue to use the backend ServiceAccount and existing functional validation.
 
 #### Scenario: Forged namespace request
 - **WHEN** an OpenShift session directly requests services or pod labels or submits a test in a configured but personally inaccessible namespace
@@ -44,14 +44,14 @@ The backend SHALL enforce the request's authorized namespaces for service lists,
 
 #### Scenario: Visible project with limited native permissions
 - **WHEN** an admitted user submits a valid test in an authorized namespace but lacks personal Kubernetes Job creation permission
-- **THEN** the backend executes the test using its existing ServiceAccount permissions
+- **THEN** the backend returns 403 and does not create a Job
 
 #### Scenario: Revocation after submission
 - **WHEN** access is revoked after a test was accepted
 - **THEN** the accepted job can complete and be cleaned up while subsequent result access follows refreshed namespace authorization
 
 ### Requirement: Namespace-filtered history and topology
-The backend SHALL filter test collections and individual results by source namespace. Individual inaccessible test IDs SHALL return 404. Topology SHALL be collected and computed only from authorized namespaces and SHALL NOT expose inaccessible namespace names, labels, counts, errors, or edges. Users authorized for the same namespace SHALL retain shared visibility of its test results.
+The backend SHALL filter test collections and individual results by source namespace. Individual inaccessible test IDs SHALL return 404. Topology SHALL be collected and computed only from authorized namespaces and SHALL NOT expose inaccessible namespace names, labels, counts, errors, or edges. OpenShift sessions SHALL also pass per-action authorization. Users authorized for the same namespace SHALL retain shared visibility of its test results.
 
 #### Scenario: Hidden test ID
 - **WHEN** a user requests the test collection or a known test ID belonging to an inaccessible namespace
@@ -61,12 +61,16 @@ The backend SHALL filter test collections and individual results by source names
 - **WHEN** topology includes configured namespaces with differing user visibility and policies reference hidden peers
 - **THEN** the response contains only visible namespace nodes and their computed connections and does not disclose hidden namespace details
 
+#### Scenario: Visible namespace without native read permission
+- **WHEN** an OpenShift user can see a namespace but is not allowed to list its NetworkPolicies or read its Pod logs
+- **THEN** topology omits that namespace and test results from it are hidden as if the namespace were inaccessible
+
 ### Requirement: SealedSecrets access respects privilege boundaries
-SealedSecrets inventory SHALL be collected only from authorized namespaces. Public certificates SHALL remain accessible to authenticated users when the feature is enabled. Private controller-key delivery SHALL require a local-provider session, regardless of an OpenShift user's groups or project visibility. The UI SHALL expose decryption actions only when the session has that capability.
+SealedSecrets inventory SHALL be collected only from authorized namespaces; for OpenShift sessions only from those where the user may list `sealedsecrets.bitnami.com`. Public certificates SHALL remain accessible to authenticated users when the feature is enabled. Private controller-key delivery SHALL require a local-provider session, regardless of an OpenShift user's groups or project visibility. The UI SHALL expose decryption actions only when the session has that capability.
 
 #### Scenario: Restricted inventory
 - **WHEN** an OpenShift user requests SealedSecrets inventory
-- **THEN** only authorized namespaces contribute objects and errors
+- **THEN** only authorized namespaces in which the user may list SealedSecrets contribute objects and errors
 
 #### Scenario: OpenShift private-key request
 - **WHEN** any OpenShift session directly requests controller private keys
@@ -75,3 +79,37 @@ SealedSecrets inventory SHALL be collected only from authorized namespaces. Publ
 #### Scenario: Local key access retained
 - **WHEN** a local administrator requests controller keys with SealedSecrets enabled
 - **THEN** the existing controller-key retrieval behavior remains available
+
+### Requirement: Per-action Kubernetes authorization for OpenShift sessions
+For OpenShift sessions the backend SHALL authorize each namespace-scoped action with a Kubernetes SubjectAccessReview for the user's name, UID, and groups (including `system:authenticated` and `system:authenticated:oauth`), and SHALL perform the action only when every required permission is allowed. Local sessions SHALL NOT be reviewed.
+
+#### Scenario: Required permissions per action
+- **WHEN** an OpenShift user performs a KubeKit action in an authorized namespace
+- **THEN** the backend requires these permissions in that namespace: service list `list services`; pod labels `list pods`; start test `create jobs.batch` and `get pods/log`; view test results `get pods/log`; topology `list pods` and `list networkpolicies.networking.k8s.io`; SealedSecrets inventory `list sealedsecrets.bitnami.com`; debug inventory `list jobs.batch`; debug launch `create jobs.batch` and `create pods/exec`; debug deletion `delete jobs.batch`; debug terminal `create pods/exec`
+
+#### Scenario: Viewer cannot start work
+- **WHEN** an OpenShift user who can see `team-a` but is not allowed to create Jobs there submits a connection test or debug launch for `team-a`
+- **THEN** the backend returns 403 naming the missing permission and creates no Kubernetes resource
+
+#### Scenario: Permitted user
+- **WHEN** the review allows every permission the action requires
+- **THEN** the backend performs the action with its ServiceAccount as before
+
+#### Scenario: Local administrator
+- **WHEN** a local session performs any action in a configured namespace
+- **THEN** no SubjectAccessReview is made and existing behavior is retained
+
+### Requirement: Access review freshness and failure handling
+The backend SHALL reuse a review result for the same user, groups, namespace, and permission for at most 60 seconds. If a review cannot be completed, the request SHALL fail with a sanitized 503 without protected data and without falling back to ServiceAccount permissions. Open debug terminals SHALL re-check their review and close when it is denied or cannot be verified.
+
+#### Scenario: Permission revoked
+- **WHEN** a user's RoleBinding is removed and the user acts after the cached review reaches 60 seconds of age
+- **THEN** a new review denies the action
+
+#### Scenario: Review API unavailable
+- **WHEN** the SubjectAccessReview request fails
+- **THEN** the request returns 503 and performs no namespace operation
+
+#### Scenario: Exec permission revoked during terminal session
+- **WHEN** a user's `create pods/exec` permission is revoked while their debug terminal is open
+- **THEN** the terminal is closed once the cached review expires and the next stream check runs

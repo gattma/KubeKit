@@ -881,8 +881,10 @@ footer {
 }
 .sealed-list button {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
   border: 0;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
@@ -891,7 +893,8 @@ footer {
   font: inherit;
   width: 100%;
   text-align: left;
-  padding: 14px;
+  min-height: 34px;
+  padding: 7px 10px;
   margin: 0;
   cursor: pointer;
   overflow-wrap: anywhere;
@@ -900,8 +903,7 @@ footer {
   background: var(--accent-soft);
   border-color: var(--accent);
 }
-.sealed-list span,
-.sealed-list small {
+.sealed-list span {
   color: var(--muted);
   font-size: 0.6875rem;
 }

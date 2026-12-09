@@ -78,7 +78,7 @@ func TestSubjectAccessReviewPayloadAndDecision(t *testing.T) {
 				return true, review, nil
 			})
 			s := loginSession{Provider: "openshift", Username: "alice", UserID: "uid-alice", groups: []string{"team-a-devs", "system:authenticated"}}
-			allowed, err := subjectAccessReview(client)(context.Background(), s, "team-a", permExecPods)
+			allowed, err := subjectAccessReview(client.AuthorizationV1().SubjectAccessReviews())(context.Background(), s, "team-a", permExecPods)
 			if allowed != tc.wantAllowed || (err != nil) != tc.wantErr {
 				t.Fatal(allowed, err)
 			}
@@ -269,7 +269,7 @@ func TestAggregatesOmitDeniedNamespaces(t *testing.T) {
 	application := testApp(t)
 	manifest := &unstructured.Unstructured{Object: map[string]interface{}{"apiVersion": "bitnami.com/v1alpha1", "kind": "SealedSecret", "metadata": map[string]interface{}{"name": "sealed-b", "namespace": "team-b"}}}
 	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{sealedSecretResource: "SealedSecretList"}, manifest)
-	application.ConfigureSealedSecrets(dynamicClient, "operator")
+	application.configureSealedSecrets(dynamicClient, nil, "operator")
 	application.results = map[string]Result{"result-b": {ID: "result-b", Request: Request{Namespace: "team-b"}}}
 	// The user sees both projects but holds native read permissions only in team-a.
 	application.review = func(_ context.Context, _ loginSession, namespace string, _ accessPermission) (bool, error) {
