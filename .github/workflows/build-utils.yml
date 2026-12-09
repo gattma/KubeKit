@@ -25,22 +25,32 @@ env:
   BASE_IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  # Bereitet die Matrix vor, sodass bei manuellem Trigger nur gewählte Images einen Runner starten
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        run: |
+          TARGET="${{ github.event.inputs.target || 'all' }}"
+          if [ "$TARGET" = "debug-curl" ]; then
+            echo 'matrix={"include":[{"name":"debug-curl","file":"./container/debug/Containerfile.debug-curl"}]}' >> $GITHUB_OUTPUT
+          elif [ "$TARGET" = "probe" ]; then
+            echo 'matrix={"include":[{"name":"probe","file":"./container/debug/Containerfile.probe"}]}' >> $GITHUB_OUTPUT
+          else
+            echo 'matrix={"include":[{"name":"debug-curl","file":"./container/debug/Containerfile.debug-curl"},{"name":"probe","file":"./container/debug/Containerfile.probe"}]}' >> $GITHUB_OUTPUT
+          fi
+
   build-utils:
+    needs: prepare
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: debug-curl
-            file: ./container/debug/Containerfile.debug-curl
-          - name: probe
-            file: ./container/debug/Containerfile.probe
-
-    # Baut bei Push immer beide; bei manuellem Start nur das ausgewählte Target (oder 'all')
-    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.target == 'all' || github.event.inputs.target == matrix.name }}
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     steps:
       - name: Checkout repository
