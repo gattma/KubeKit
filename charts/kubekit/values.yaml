@@ -53,6 +53,7 @@ auth:
   openshift:
     enabled: false
     oauthURL: ""
+    publicURL: ""
     clientID: "system:serviceaccount:{{ .Release.Namespace }}:kubekit-oauth"
     allowedGroups: []
     # Enable only after verifying S256 support on the target OpenShift version.

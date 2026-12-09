@@ -6,7 +6,7 @@
 {{- end }}
 {{- if $os.enabled }}
 {{- if .Values.auth.allowInsecureHttp }}{{ fail "OpenShift login requires auth.allowInsecureHttp=false" }}{{ end }}
-{{- range $name, $value := dict "publicURL" .Values.ingress.publicURL "oauthURL" $os.oauthURL }}
+{{- range $name, $value := dict "publicURL" .Values.auth.openshift.publicURL "oauthURL" $os.oauthURL }}
 {{- if not (regexMatch `^https://[^/?#@[:space:]]+/?$` $value) }}{{ fail (printf "auth.openshift.%s must be an HTTPS origin" $name) }}{{ end }}
 {{- end }}
 {{- if not $os.allowedGroups }}{{ fail "auth.openshift.allowedGroups must contain at least one group" }}{{ end }}
@@ -78,7 +78,7 @@ spec:
             - name: AUTH_OPENSHIFT_ENABLED
               value: "true"
             - name: AUTH_OPENSHIFT_PUBLIC_URL
-              value: {{ .Values.ingress.publicURL | quote }}
+              value: {{ .Values.auth.openshift.publicURL | quote }}
             - name: AUTH_OPENSHIFT_OAUTH_URL
               value: {{ $os.oauthURL | quote }}
             - name: AUTH_OPENSHIFT_CLIENT_ID
