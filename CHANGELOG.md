@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/gattma/KubeKit/compare/v0.2.1...v0.2.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* refactored helm values ([d2e3220](https://github.com/gattma/KubeKit/commit/d2e3220bda3a0047da3bc23b694f94898e9b818c))
+
 ## [0.2.1](https://github.com/gattma/KubeKit/compare/v0.2.0...v0.2.1) (2026-12-09)
 
 
