@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.6](https://github.com/gattma/KubeKit/compare/v0.2.5...v0.2.6) (2026-12-14)
+
+
+### Features
+
+* refactored sealed secret rbac ([c677327](https://github.com/gattma/KubeKit/commit/c677327af68d7fbc0890a6a662676a8712928492))
+* refactored sealed secret rbac ([f993e88](https://github.com/gattma/KubeKit/commit/f993e8837b5d5aee6da16c12eef3b50554cc90be))
+
 ## [0.2.5](https://github.com/gattma/KubeKit/compare/v0.2.4...v0.2.5) (2026-12-14)
 
 
