@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.5](https://github.com/gattma/KubeKit/compare/v0.2.4...v0.2.5) (2026-12-14)
+
+
+### Features
+
+* improve debug pods ([16ef74a](https://github.com/gattma/KubeKit/commit/16ef74af33e42a539cb8a86e994ceb509ff2211f))
+
 ## [0.2.4](https://github.com/gattma/KubeKit/compare/v0.2.3...v0.2.4) (2026-12-14)
 
 
