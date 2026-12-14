@@ -385,3 +385,17 @@ func TestDebugTerminalClosesWhenExecPermissionRevoked(t *testing.T) {
 		t.Fatal("terminal kept running after exec permission was revoked")
 	}
 }
+
+func TestSecretReviewIncludesObjectName(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	review := subjectAccessReview(client.AuthorizationV1().SubjectAccessReviews())
+	_, err := review(context.Background(), loginSession{Provider: "openshift", Username: "alice"}, "team-a", getSecretPermission("example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := client.Actions()[0].(clienttesting.CreateAction).GetObject().(*authorization.SubjectAccessReview)
+	attrs := request.Spec.ResourceAttributes
+	if attrs == nil || attrs.Group != "" || attrs.Verb != "get" || attrs.Resource != "secrets" || attrs.Namespace != "team-a" || attrs.Name != "example" {
+		t.Fatalf("unexpected Secret review: %+v", attrs)
+	}
+}

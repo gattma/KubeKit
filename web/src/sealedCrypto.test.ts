@@ -17,6 +17,7 @@ import {
   preferredCertificate,
   reseal,
   scope,
+  serverFields,
   type Field,
   type KeyMaterial,
   type SealedManifest,
@@ -43,6 +44,22 @@ const fixture = JSON.parse(upstream("generate")) as {
   manifests: SealedManifest[];
   values: Record<string, string>;
 };
+test("server fields preserve bytes, stay masked and reject incomplete responses", async () => {
+  const manifest = fixture.manifests[0];
+  const fields = await serverFields(manifest, fixture.values);
+  assert.ok(fields.every((field) => !field.visible));
+  assert.equal(fields.find((field) => field.key === "binary")?.encoding, "base64");
+  const cert = await certificate("current", fixture.keys[1].certificate);
+  const result = await resealSecretYAML(secretYAML(manifest, fields), manifest, cert);
+  const verified = upstream("verify", {
+    key: fixture.keys[1].privateKey,
+    data: result.spec.encryptedData,
+    label: new TextDecoder().decode(binding(result)),
+  });
+  assert.deepEqual(JSON.parse(verified), fixture.values);
+  await assert.rejects(serverFields(manifest, { binary: "AA==" }));
+});
+
 for (const manifest of fixture.manifests) {
   test(`upstream compatibility: ${scope(manifest)}, rotation, binary, empty, reseal`, async () => {
     const material = structuredClone(fixture.keys);

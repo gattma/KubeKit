@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   certificate,
   decryptManifest,
+  serverFields,
   editable,
   importKeys,
   manifestYAML,
@@ -26,22 +27,37 @@ type Inventory = {
 };
 type FeedbackArea = "inventory" | "decrypt" | "encrypt" | "export";
 type Feedback = { area: FeedbackArea; text: string };
-async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+async function request(path: string, signal: AbortSignal, init?: RequestInit) {
   const r = await authFetch(`/api/sealed-secrets${path}`, {
+    ...init,
     signal,
     cache: "no-store",
   });
+  if (!r.ok && init?.method === "POST") {
+    if (r.status === 409)
+      throw new Error("Das SealedSecret hat sich geändert. Bitte erneut auswählen.");
+    if (r.status === 404)
+      throw new Error("Das SealedSecret ist nicht mehr verfügbar oder die Berechtigung fehlt.");
+    if (r.status === 422)
+      throw new Error("Das SealedSecret konnte nicht vollständig entschlüsselt werden.");
+  }
   if (!r.ok)
     throw new Error(
       r.status === 502
         ? "Cluster-Zugriff fehlgeschlagen. Leserechte und Operator-Namespace prüfen."
         : `Anfrage fehlgeschlagen (HTTP ${r.status}).`,
     );
-  return r.json();
+  return r;
+}
+async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+  return (await request(path, signal)).json();
 }
 const identity = (item: InventoryItem) => `${item.namespace}/${item.name}`;
 export function SealedSecrets() {
-  const { canDecrypt } = useAuth();
+  const { canDecrypt: localKeys } = useAuth();
+  const [serverAllowed, setServerAllowed] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const canDecrypt = localKeys || serverAllowed;
   const [inventory, setInventory] = useState<Inventory>();
   const [selected, setSelected] = useState<InventoryItem>();
   const [current, setCurrent] = useState<SealedManifest>();
@@ -63,6 +79,7 @@ export function SealedSecrets() {
     pending.current?.abort();
     pending.current = null;
     setDraft(null);
+    setRevealed(false);
     setOutput("");
     setError(undefined);
     setNotice(undefined);
@@ -82,6 +99,7 @@ export function SealedSecrets() {
     pendingDetail.current = null;
     setSelected(undefined);
     setCurrent(undefined);
+    setServerAllowed(false);
     setDetailError("");
   }
   async function refresh() {
@@ -125,8 +143,12 @@ export function SealedSecrets() {
     pendingDetail.current = controller;
     try {
       const path = `/${encodeURIComponent(item.namespace)}/${encodeURIComponent(item.name)}`;
-      const manifest = await get<SealedManifest>(path, controller.signal);
-      if (!controller.signal.aborted) setCurrent(manifest);
+      const response = await request(path, controller.signal);
+      const manifest: SealedManifest = await response.json();
+      if (!controller.signal.aborted) {
+        setCurrent(manifest);
+        setServerAllowed(response.headers.get("X-KubeKit-Can-Decrypt") === "true");
+      }
     } catch (e) {
       if (!controller.signal.aborted) setDetailError(String(e));
     } finally {
@@ -134,9 +156,9 @@ export function SealedSecrets() {
     }
   }
   async function decrypt() {
-    if (!current) return;
+    if (!current || !selected || !canDecrypt) return;
     clear();
-    setBusy({ area: "decrypt", text: "Schlüssel laden und im Browser entschlüsseln …" });
+    setBusy({ area: "decrypt", text: "SealedSecret entschlüsseln …" });
     const token = operation.current,
       controller = new AbortController();
     pending.current = controller;
@@ -161,33 +183,38 @@ export function SealedSecrets() {
       if (token !== operation.current) return;
       setCerts(valid);
       setChosenCert(preferredCertificate(valid)?.name || "");
-      const data = await get<{ keys: KeyMaterial[]; errors: string[] }>(
-        "/keys",
-        controller.signal,
-      );
-      material = data.keys;
-      if (token !== operation.current) return;
-      const imported = await importKeys(material);
-      warnings.push(...data.errors, ...imported.errors);
-      try {
-        if (imported.keys.length === 0)
-          throw new Error(
-            "Keine verwendbaren privaten Controller-Schlüssel gefunden. Operator-Namespace, Leserechte und Schlüssel-Labels prüfen.",
-          );
-        const opened = await decryptManifest(current, imported.keys);
-        if (token !== operation.current) {
-          opened.forEach((f) => {
-            f.value = "";
-          });
-          return;
+      let opened;
+      if (localKeys) {
+        const data = await get<{ keys: KeyMaterial[]; errors: string[] }>(
+          "/keys", controller.signal,
+        );
+        material = data.keys;
+        if (token !== operation.current) return;
+        const imported = await importKeys(material);
+        warnings.push(...data.errors, ...imported.errors);
+        try {
+          if (imported.keys.length === 0)
+            throw new Error("Keine verwendbaren privaten Controller-Schlüssel gefunden. Operator-Namespace, Leserechte und Schlüssel-Labels prüfen.");
+          opened = await decryptManifest(current, imported.keys);
+        } finally {
+          imported.keys.length = 0;
         }
-        setDraft(secretYAML(current, opened));
-        opened.forEach((f) => {
-          f.value = "";
+      } else {
+        const path = `/${encodeURIComponent(selected.namespace)}/${encodeURIComponent(selected.name)}/decrypt`;
+        const response = await request(path, controller.signal, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ resourceVersion: current.metadata.resourceVersion }),
         });
+        opened = await serverFields(current, await response.json());
+      }
+      try {
+        if (token !== operation.current) return;
+        setDraft(secretYAML(current, opened));
+        setRevealed(localKeys);
         if (warnings.length) setNotice({ area: "decrypt", text: warnings.join("\n") });
       } finally {
-        imported.keys.length = 0;
+        opened.forEach((f) => { f.value = ""; });
       }
     } catch (e) {
       if (token === operation.current) setError({ area: "decrypt", text: String(e) });
@@ -402,14 +429,14 @@ export function SealedSecrets() {
                     <div className="sealed-actions">
                       {canDecrypt && (
                         <button
-                        type="button"
-                        className="primary"
-                        onClick={() => void decrypt()}
-                        disabled={!!busy}
-                      >
-                        {draft !== null
-                          ? "Original erneut entschlüsseln"
-                          : "Entschlüsseln"}
+                          type="button"
+                          className="primary"
+                          onClick={() => void decrypt()}
+                          disabled={!!busy}
+                        >
+                          {draft !== null
+                            ? "Original erneut entschlüsseln"
+                            : "Entschlüsseln"}
                         </button>
                       )}
                       <button
@@ -422,7 +449,7 @@ export function SealedSecrets() {
                     </div>
                     {!canDecrypt && (
                       <p className="muted">
-                        Entschlüsseln ist dem lokalen Administrator vorbehalten.
+                        Zum Entschlüsseln ist das Leserecht auf das gleichnamige Secret erforderlich.
                       </p>
                     )}
                     {feedback("decrypt")}
@@ -477,9 +504,14 @@ export function SealedSecrets() {
                     </div>
                     {draft === null ? (
                       <div className="yaml-empty">
-                        Entschlüsseln, um das vollständige Secret als YAML zu
-                        bearbeiten.
+                        {canDecrypt && editable(current)
+                          ? "Entschlüsseln, um das Secret als YAML zu bearbeiten."
+                          : "Nur die verschlüsselte Ansicht ist verfügbar."}
                       </div>
+                    ) : !revealed ? (
+                      <button type="button" className="secondary" onClick={() => setRevealed(true)}>
+                        Klartext anzeigen
+                      </button>
                     ) : (
                       <>
                         <YAMLEditor

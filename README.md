@@ -87,7 +87,8 @@ Zusätzlich prüft das Backend jede Aktion mit einem Kubernetes-`SubjectAccessRe
 | Verbindungstest starten | `create jobs.batch` und `get pods/log`, mit Pod-Labels zusätzlich `list pods` |
 | Testergebnisse und Verlauf sehen | `get pods/log` |
 | NetworkPolicy-Topologie | `list pods` und `list networkpolicies.networking.k8s.io` |
-| SealedSecrets-Inventar | `list sealedsecrets.bitnami.com` |
+| SealedSecrets-Inventar und verschlüsselte Details | `list sealedsecrets.bitnami.com` |
+| SealedSecret entschlüsseln | zusätzlich `get secrets` für das gleichnamige Secret im selben Namespace |
 | Debug-Pods auflisten | `list jobs.batch` |
 | Debug-Pod starten | `create jobs.batch` und `create pods/exec` |
 | Debug-Pod löschen | `delete jobs.batch` |
@@ -95,7 +96,11 @@ Zusätzlich prüft das Backend jede Aktion mit einem Kubernetes-`SubjectAccessRe
 
 Die Rolle `edit` deckt alle Aktionen ab (das SealedSecrets-Inventar nur, wenn die Rolle das CRD-Leserecht aggregiert). Mit der Rolle `view` sind nur die lesenden Aktionen erlaubt, sofern sie die genannten Ressourcen enthält. Fehlt eine Berechtigung, antwortet die API bei direkten Aktionen mit 403 und nennt die fehlende Berechtigung. Einzelne Ressourcen wie Test-IDs oder Debug-Pods erscheinen als 404, und Übersichten lassen den Namespace aus. Kann die Prüfung nicht durchgeführt werden, antwortet die API mit 503. Entscheidungen werden höchstens 60 Sekunden zwischengespeichert. Für die Prüfung erhält der ServiceAccount bei aktiviertem OpenShift-Login cluster-weit `create subjectaccessreviews`. Lokale Administrator-Sitzungen werden nicht geprüft.
 
-Private SealedSecrets-Controller-Schlüssel und **Entschlüsseln** sind ausschließlich lokalen Administrator-Sitzungen zugänglich – auch wenn ein OpenShift-Benutzer dieselben Gruppen, Namespaces oder denselben Anzeigenamen besitzt. Öffentliche Zertifikate bleiben bei aktivierter Funktion zugänglich.
+Nur lokale Administratoren können private Controller-Schlüssel abrufen. Öffentliche Zertifikate bleiben bei aktivierter Funktion für angemeldete Benutzer zugänglich.
+
+**Vor dem Upgrade** die OpenShift-Rollen in freigegebenen Projekten prüfen. Bestehende Leserechte auf Secrets erlauben zusammen mit dem Listenrecht auf SealedSecrets jetzt auch das Entschlüsseln in KubeKit. Über `resourceNames` eingeschränkte Rechte gelten nur für den jeweiligen Namen. KubeKit prüft die Berechtigung auch dann, wenn der Controller das Ziel-Secret noch nicht angelegt hat. Die Entschlüsselung betrifft die gespeicherten Felder aus `spec.encryptedData` vor der Verarbeitung durch Templates. Der ServiceAccount benötigt keine zusätzlichen Rechte in den Ziel-Namespaces.
+
+KubeKit über TLS bereitstellen und Antwortinhalte von der Protokollierung ausschließen. Bei OpenShift gelangen entschlüsselte Werte vom Backend zum Browser. Der Endpunkt `POST /api/sealed-secrets/{namespace}/{name}/decrypt` akzeptiert ausschließlich die angezeigte `resourceVersion` als JSON-Feld. Fehlende Objektberechtigungen oder gelöschte Ressourcen führen zu 404, eine geänderte Version zu 409 und eine nicht durchführbare Berechtigungsprüfung zu 503.
 
 ## Ziele und Pod-Labels von Verbindungstests
 
@@ -130,3 +135,8 @@ helm upgrade --install kubekit ./charts/kubekit \
   --set sealedSecrets.enabled=true \
   --set sealedSecrets.operatorNamespace=sealed-secrets
 ```
+
+1. **Liste aktualisieren** wählen und das gewünschte SealedSecret öffnen. Die Detailansicht zeigt zunächst das verschlüsselte Manifest.
+2. **Entschlüsseln** wählen. Bei OpenShift erscheint die Aktion nur mit bestätigtem Leserecht auf das gleichnamige Secret. Das Backend entschlüsselt die angezeigte Version. Mit **Klartext anzeigen** öffnet sich der YAML-Editor. Hat sich die Version geändert, die Ressource erneut auswählen. Lokale Administratoren entschlüsseln wie bisher im Browser und sehen den Editor direkt.
+3. Das Secret bearbeiten, ein gültiges Zertifikat auswählen und **Neu verschlüsseln** anklicken. **YAML herunterladen** exportiert das verschlüsselte Manifest. Der Cluster bleibt unverändert.
+4. **Zurücksetzen** verwirft den Entwurf und den Export.

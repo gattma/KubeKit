@@ -315,6 +315,7 @@ func (a *App) Handler(static string) http.Handler {
 	mux.HandleFunc("GET /api/sealed-secrets/certificates", a.sealedCertificates)
 	mux.HandleFunc("GET /api/sealed-secrets/keys", a.sealedPrivateKeys)
 	mux.HandleFunc("GET /api/sealed-secrets/{namespace}/{name}", a.sealedDetail)
+	mux.HandleFunc("POST /api/sealed-secrets/{namespace}/{name}/decrypt", a.sealedDecrypt)
 	mux.HandleFunc("GET /api/network-policy-topology", a.topologyHandler)
 	mux.HandleFunc("GET /api/network-policy-topology/details", a.topologyDetailHandler)
 	mux.HandleFunc("GET /api/network-policy-topology/gateways", a.topologyGatewayHandler)

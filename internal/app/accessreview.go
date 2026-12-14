@@ -17,7 +17,7 @@ import (
 // accessPermission is the native Kubernetes permission a KubeKit action
 // reproduces. OpenShift users must hold it themselves in the target namespace;
 // the backend ServiceAccount still executes the action.
-type accessPermission struct{ Verb, Group, Resource, Subresource string }
+type accessPermission struct{ Verb, Group, Resource, Subresource, Name string }
 
 var (
 	permListServices        = accessPermission{Verb: "list", Resource: "services"}
@@ -73,7 +73,7 @@ func subjectAccessReview(client authorizationclient.SubjectAccessReviewInterface
 	return func(ctx context.Context, s loginSession, namespace string, p accessPermission) (bool, error) {
 		review := &authorization.SubjectAccessReview{Spec: authorization.SubjectAccessReviewSpec{
 			User: s.Username, UID: s.UserID, Groups: reviewGroups(s.groups),
-			ResourceAttributes: &authorization.ResourceAttributes{Namespace: namespace, Verb: p.Verb, Group: p.Group, Resource: p.Resource, Subresource: p.Subresource},
+			ResourceAttributes: &authorization.ResourceAttributes{Namespace: namespace, Verb: p.Verb, Group: p.Group, Resource: p.Resource, Subresource: p.Subresource, Name: p.Name},
 		}}
 		result, err := client.Create(ctx, review, metav1.CreateOptions{})
 		if err != nil || result == nil {

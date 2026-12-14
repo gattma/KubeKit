@@ -306,6 +306,21 @@ export async function decryptManifest(
   manifest: SealedManifest,
   keys: CryptoKey[],
 ): Promise<Field[]> {
+  return readFields(manifest, (_, value) => decryptValue(value, keys, binding(manifest)));
+}
+
+export function serverFields(manifest: SealedManifest, values: Record<string, string>) {
+  return readFields(manifest, (key) => {
+    if (!Object.hasOwn(values, key) || typeof values[key] !== "string")
+      throw new Error("Unvollständige Antwort.");
+    return fromBase64(values[key]);
+  });
+}
+
+async function readFields(
+  manifest: SealedManifest,
+  read: (key: string, value: string) => Uint8Array | Promise<Uint8Array>,
+): Promise<Field[]> {
   if (!editable(manifest))
     throw new Error("Nur spec.encryptedData wird unterstützt.");
   const fields: Field[] = [];
@@ -313,7 +328,7 @@ export async function decryptManifest(
     for (const [key, value] of Object.entries(manifest.spec.encryptedData!)) {
       let plain: Uint8Array | undefined;
       try {
-        plain = await decryptValue(value, keys, binding(manifest));
+        plain = await read(key, value);
         let text: string;
         let encoding: Field["encoding"] = "text";
         try {

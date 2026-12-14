@@ -394,6 +394,7 @@ func TestSealedDetailAuthorization(t *testing.T) {
 		get                              bool
 	}{
 		{"local", "local", "team-a", "example", false, nil, 200, true},
+		{"openshift both", "openshift", "team-a", "example", true, nil, 200, true},
 		{"openshift list allowed", "openshift", "team-a", "example", true, nil, 200, true},
 		{"openshift denied", "openshift", "team-a", "example", false, nil, 404, false},
 		{"project hidden", "openshift", "team-b", "example", true, nil, 404, false},
@@ -411,6 +412,9 @@ func TestSealedDetailAuthorization(t *testing.T) {
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), manifest)
 			a.configureSealedSecrets(client, nil, "operator")
 			a.review = func(_ context.Context, _ loginSession, ns string, permission accessPermission) (bool, error) {
+				if scenario.provider == "openshift" && ns == "team-a" && permission == getSecretPermission("example") {
+					return scenario.label == "openshift both", nil
+				}
 				if scenario.provider == "local" || ns != "team-a" || permission != permListSealedSecrets {
 					t.Fatal("unexpected access review", ns, permission)
 				}
@@ -421,6 +425,9 @@ func TestSealedDetailAuthorization(t *testing.T) {
 			req = req.WithContext(context.WithValue(req.Context(), accessContextKey{}, session))
 			w := httptest.NewRecorder()
 			a.Handler(t.TempDir()).ServeHTTP(w, req)
+			if got := w.Header().Get("X-KubeKit-Can-Decrypt") == "true"; got != (scenario.label == "local" || scenario.label == "openshift both") {
+				t.Fatal("unexpected permission header", got)
+			}
 			body := w.Body.String()
 			if w.Code != scenario.status || (w.Code == 200) != strings.Contains(body, `"encryptedData":{"password":"sealed"}`) || strings.Contains(body, "sensitive review error") {
 				t.Fatal(w.Code, body)
@@ -440,4 +447,52 @@ func TestSealedDetailAuthorization(t *testing.T) {
 // Handler-level tests supply the explicit local identity normally set by Auth.Wrap.
 func localSealedRequest(method, target string, body io.Reader) *http.Request {
 	return httptest.NewRequest(method, target, body).WithContext(context.WithValue(context.Background(), accessContextKey{}, loginSession{Provider: "local"}))
+}
+
+func TestSealedDecryptAuthorization(t *testing.T) {
+	const body = `{"resourceVersion":"7"}`
+	for _, tc := range []struct {
+		name, path string
+		status     int
+	}{
+		{"hidden", "team-b/example", 404}, {"deleted", "team-a/gone", 404}, {"list denied", "team-a/example", 404}, {"revoked", "team-a/example", 404}, {"review failed", "team-a/example", 503},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := testApp(t)
+			a.configureSealedSecrets(dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()), nil, "operator")
+			now := time.Now()
+			a.accessCache.now = func() time.Time { return now }
+			session := loginSession{Provider: "openshift", Username: "alice", projects: []string{"team-a"}}
+			req := httptest.NewRequest("POST", "/api/sealed-secrets/"+tc.path+"/decrypt", strings.NewReader(body))
+			req = req.WithContext(context.WithValue(req.Context(), accessContextKey{}, session))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-KubeKit-Can-Decrypt", "true")
+			if tc.name == "revoked" {
+				if ok, err := a.permitted(req, "team-a", permListSealedSecrets, getSecretPermission("example")); !ok || err != nil {
+					t.Fatal(err)
+				}
+				now = now.Add(authorizationLifetime)
+			}
+			a.review = func(_ context.Context, _ loginSession, ns string, p accessPermission) (bool, error) {
+				if ns != "team-a" {
+					t.Fatal("hidden namespace reviewed")
+				}
+				if p == permListSealedSecrets {
+					return tc.name != "list denied", nil
+				}
+				if tc.name == "review failed" {
+					return false, errors.New("sensitive")
+				}
+				return tc.name != "revoked", nil
+			}
+			w := httptest.NewRecorder()
+			a.Handler(t.TempDir()).ServeHTTP(w, req)
+			if w.Code != tc.status || strings.Contains(w.Body.String(), "sensitive") || len(a.Client.(*fake.Clientset).Actions()) != 0 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if tc.name != "deleted" && len(a.SealedClient.(*dynamicfake.FakeDynamicClient).Actions()) != 0 {
+				t.Fatal("unauthorized read")
+			}
+		})
+	}
 }

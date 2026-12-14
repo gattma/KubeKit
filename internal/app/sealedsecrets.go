@@ -10,6 +10,7 @@ import (
 	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
@@ -218,40 +219,61 @@ func (a *App) listSealedSummaries(ctx context.Context, namespace string) ([]seal
 }
 
 func (a *App) sealedDetail(w http.ResponseWriter, r *http.Request) {
+	item := a.loadSealed(w, r)
+	if item == nil {
+		return
+	}
+	allowed, err := a.permitted(r, item.GetNamespace(), getSecretPermission(item.GetName()))
+	if err == nil && allowed {
+		w.Header().Set("X-KubeKit-Can-Decrypt", "true")
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	respond(w, 200, item.Object)
+}
+
+func getSecretPermission(name string) accessPermission {
+	return accessPermission{Verb: "get", Resource: "secrets", Name: name}
+}
+
+func (a *App) loadSealed(w http.ResponseWriter, r *http.Request, extra ...accessPermission) *unstructured.Unstructured {
 	if !a.SealedEnabled {
 		fail(w, 409, "SealedSecrets is disabled")
-		return
+		return nil
 	}
 	namespace, name := r.PathValue("namespace"), r.PathValue("name")
 	if len(validation.IsDNS1123Subdomain(name)) != 0 {
 		fail(w, 404, "SealedSecret not found")
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	allowed, err := a.permitted(r.WithContext(ctx), namespace, permListSealedSecrets)
+	allowed, err := a.permitted(r.WithContext(ctx), namespace, append([]accessPermission{permListSealedSecrets}, extra...)...)
 	if err != nil {
 		fail(w, 503, errAccessUnavailable.Error())
-		return
+		return nil
 	}
 	if !allowed {
 		fail(w, 404, "SealedSecret not found")
-		return
+		return nil
 	}
 	if a.SealedClient == nil {
 		fail(w, 503, "SealedSecrets client is not configured")
-		return
+		return nil
 	}
 	item, err := a.SealedClient.Resource(sealedSecretResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		fail(w, 404, "SealedSecret not found")
-		return
+		return nil
 	}
 	if err != nil {
 		fail(w, 502, "SealedSecret could not be read")
-		return
+		return nil
 	}
-	respond(w, 200, item.Object)
+	if item.GetName() != name || item.GetNamespace() != namespace {
+		fail(w, 502, "unexpected SealedSecret identity")
+		return nil
+	}
+	return item
 }
 
 func (a *App) readControllerSecrets(w http.ResponseWriter, r *http.Request) ([]core.Secret, bool) {
@@ -275,7 +297,7 @@ func (a *App) readControllerSecrets(w http.ResponseWriter, r *http.Request) ([]c
 	defer cancel()
 	list, err := a.Client.CoreV1().Secrets(a.SealedOperatorNamespace).List(ctx, metav1.ListOptions{LabelSelector: sealedKeySelector})
 	if err != nil {
-		fail(w, 502, err.Error())
+		fail(w, 502, "controller keys unavailable")
 		return nil, false
 	}
 	sort.Slice(list.Items, func(i, j int) bool { return list.Items[i].Name < list.Items[j].Name })

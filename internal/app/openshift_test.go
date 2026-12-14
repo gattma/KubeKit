@@ -462,3 +462,11 @@ func TestConfiguredOAuthClientUsesPersonalTokenAndTLS(t *testing.T) {
 		t.Fatal("untrusted TLS accepted")
 	}
 }
+
+func TestSealedDecryptRequiresSession(t *testing.T) {
+	h := testAuth(t, false).Wrap(testApp(t).Handler(t.TempDir()))
+	w := authRequest(h, "POST", "/api/sealed-secrets/team-a/example/decrypt", "https://kubekit.test", nil, `{"resourceVersion":"7"}`)
+	if w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+}
