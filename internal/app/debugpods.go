@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	batch "k8s.io/api/batch/v1"
@@ -19,8 +20,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/client-go/util/flowcontrol"
 )
 
 const (
@@ -32,14 +35,19 @@ const (
 )
 
 type debugExec func(context.Context, string, string, []string, remotecommand.StreamOptions) error
+
+const debugInventoryConcurrency = 8
+
 type DebugService struct {
-	app           *App
-	config        DebugConfig
-	auth          *Auth
-	exec          debugExec
-	checkInterval time.Duration
-	mu            sync.Mutex
-	streams       map[types.UID]map[*debugStream]struct{}
+	inventorySlots  chan struct{}
+	inventoryClient kubernetes.Interface
+	app             *App
+	config          DebugConfig
+	auth            *Auth
+	exec            debugExec
+	checkInterval   time.Duration
+	mu              sync.Mutex
+	streams         map[types.UID]map[*debugStream]struct{}
 }
 type DebugPod struct {
 	ID        string       `json:"id"`
@@ -60,7 +68,17 @@ func (a *App) ConfigureDebug(c DebugConfig, cfg *rest.Config, auth *Auth) error 
 		return err
 	}
 	d := &DebugService{app: a, config: c, auth: auth, checkInterval: 5 * time.Second, streams: map[types.UID]map[*debugStream]struct{}{}}
-	if cfg != nil {
+	d.inventorySlots = make(chan struct{}, debugInventoryConcurrency)
+	d.inventoryClient = a.Client
+	if cfg != nil && c.Enabled {
+		// Share one rate budget for inventory reads and reviews across all users.
+		inventoryConfig := rest.CopyConfig(cfg)
+		inventoryConfig.RateLimiter = flowcontrol.NewTokenBucketRateLimiter(30, debugInventoryConcurrency)
+		client, err := kubernetes.NewForConfig(inventoryConfig)
+		if err != nil {
+			return err
+		}
+		d.inventoryClient = client
 		streamConfig := rest.CopyConfig(cfg)
 		streamConfig.Timeout = 0
 		d.exec = func(ctx context.Context, ns, pod string, shell []string, options remotecommand.StreamOptions) error {
@@ -273,21 +291,90 @@ func debugPodBelongs(j *batch.Job, p *core.Pod) bool {
 	}
 	return false
 }
+
+// Each index belongs to one worker. Both phases share capacity across requests.
+func (d *DebugService) parallelNamespaces(ctx context.Context, names []string, work func(int, string)) {
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(len(names), debugInventoryConcurrency) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(names) {
+					return
+				}
+				select {
+				case d.inventorySlots <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				if ctx.Err() == nil {
+					work(i, names[i])
+				}
+				<-d.inventorySlots
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func (d *DebugService) inventoryNamespaces(r *http.Request) ([]string, error) {
+	names := d.app.requestNamespaces(r)
+	s, _ := r.Context().Value(accessContextKey{}).(loginSession)
+	if s.Provider != "openshift" {
+		return names, nil
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	r = r.WithContext(ctx)
+	allowed := make([]bool, len(names))
+	review := subjectAccessReview(d.inventoryClient.AuthorizationV1().SubjectAccessReviews())
+	d.parallelNamespaces(ctx, names, func(i int, ns string) {
+		_, ok, err := d.app.reviewAccessWith(r, review, ns, permListJobs)
+		if err != nil {
+			cancel()
+			return
+		}
+		allowed[i] = ok
+	})
+	// No resource reads until every permission decision has succeeded.
+	if ctx.Err() != nil {
+		return nil, errAccessUnavailable
+	}
+	result := names[:0]
+	for i, ns := range names {
+		if allowed[i] {
+			result = append(result, ns)
+		}
+	}
+	return result, nil
+}
+
 func (d *DebugService) inventory(w http.ResponseWriter, r *http.Request) {
-	namespaces, err := d.app.authorizedNamespaces(r, permListJobs)
+	namespaces, err := d.inventoryNamespaces(r)
 	if err != nil {
 		fail(w, 503, err.Error())
 		return
 	}
-	items := []DebugPod{}
-	failures := map[string]string{}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	for _, ns := range namespaces {
-		jobs, err := d.app.Client.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{LabelSelector: d.selector()})
+	type namespaceResult struct {
+		items   []DebugPod
+		failure string
+	}
+	results := make([]namespaceResult, len(namespaces))
+	for i := range results {
+		results[i].failure = "Debug-Jobs konnten nicht geladen werden."
+	}
+	d.parallelNamespaces(ctx, namespaces, func(i int, ns string) {
+		result := &results[i]
+		result.failure = ""
+		jobs, err := d.inventoryClient.BatchV1().Jobs(ns).List(ctx, metav1.ListOptions{LabelSelector: d.selector()})
 		if err != nil {
-			failures[ns] = "Debug-Jobs konnten nicht geladen werden."
-			continue
+			result.failure = "Debug-Jobs konnten nicht geladen werden."
+			return
 		}
 		owned := []batch.Job{}
 		for _, j := range jobs.Items {
@@ -296,17 +383,25 @@ func (d *DebugService) inventory(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(owned) == 0 {
-			continue
+			return
 		}
-		pods, err := d.app.Client.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: d.selector()})
+		pods, err := d.inventoryClient.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: d.selector()})
 		var ps []core.Pod
 		if err != nil {
-			failures[ns] = "Pod-Status konnte nicht geladen werden."
+			result.failure = "Pod-Status konnte nicht geladen werden."
 		} else {
 			ps = pods.Items
 		}
 		for i := range owned {
-			items = append(items, debugView(&owned[i], ps))
+			result.items = append(result.items, debugView(&owned[i], ps))
+		}
+	})
+	items := []DebugPod{}
+	failures := map[string]string{}
+	for i, result := range results {
+		items = append(items, result.items...)
+		if result.failure != "" {
+			failures[namespaces[i]] = result.failure
 		}
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Created.After(items[j].Created.Time) })

@@ -23,7 +23,7 @@ There is no terminal UI or WebSocket endpoint yet. Authentication currently chec
 
 ### 1. Dedicated page and Helm-managed catalog
 
-Add `/#/debug-pods` and a **Debug-Pods** navigation entry. Keep the route available with an explanatory disabled state when disabled, following the existing optional-page approach. When enabled, show all configured image entries with name, description, and image reference, then an image selection, namespace selection, start action, personal inventory, and terminal panel. Only running containers enable the terminal action. Poll inventory every five seconds while the page is active, cancel outstanding requests on unmount or access changes, and show stale/error states without claiming data is current. No accessible namespaces or no configured images produces a specific empty state with starting disabled.
+Add `/#/debug-pods` and a **Debug-Pods** navigation entry. Keep the route available with an explanatory disabled state when disabled, following the existing optional-page approach. When enabled, show an image dropdown with details for the selected entry, namespace selection, start action, personal inventory, and terminal panel. Only running containers enable the terminal action. Keep the last snapshot across navigation in the current authenticated tab. Refresh manually or once after launch or deletion. Cancel pending requests on session or access changes and show stale data and errors explicitly. No accessible namespaces or no configured images produces a specific empty state with starting disabled.
 
 Proposed Helm contract:
 

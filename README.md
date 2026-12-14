@@ -6,6 +6,14 @@ Neben den Verbindungstests bietet KubeKit eine NetworkPolicy-Analyse, einen Brow
 
 > **Sicherheit:** KubeKit verwendet die Berechtigungen seines Backend-ServiceAccounts. Verbindungstests können aus freigegebenen Namespaces beliebige HTTP-Ziele erreichen; nur Metadaten-, Link-Local-, Loopback- und Kubernetes-API-Adressen sind gesperrt (siehe [Ziele und Pod-Labels von Verbindungstests](#ziele-und-pod-labels-von-verbindungstests)). SealedSecrets-Schlüssel können Daten des gesamten Controllers entschlüsseln. Die Anwendung ist für vertrauenswürdige Administratoren vorgesehen und sollte nicht ohne zusätzliche Zugriffskontrolle öffentlich erreichbar sein.
 
+## Persönliche Debug-Pods
+
+Wähle unter **Debug-Pods** ein Image im Dropdown und einen Namespace aus. Unter dem Formular stehen die Image-Referenz und, falls vorhanden, die Beschreibung.
+
+KubeKit lädt Konfiguration, Namespaces und deine Pod-Liste beim ersten Aufruf und hält sie im Arbeitsspeicher des angemeldeten Browser-Tabs. Beim Zurückkehren siehst du sofort den letzten Stand samt Abrufzeit. Eine neue Sitzung, geänderte Zugriffsrechte oder das Neuladen des Tabs setzen diesen Speicher zurück.
+
+**Aktualisieren** lädt die Daten neu. Nach Start und Löschen geschieht das jeweils einmal. Die Restzeit läuft lokal weiter. Wenn ein Pod noch „Startet“ oder „Wird gelöscht“ zeigt, wähle später erneut **Aktualisieren**, um den aktuellen Status zu sehen. Beim Seitenwechsel schließt sich das Terminal. Der Pod bleibt bis zum Löschen oder Laufzeitende bestehen.
+
 ## Schnellstart
 
 ### Voraussetzungen

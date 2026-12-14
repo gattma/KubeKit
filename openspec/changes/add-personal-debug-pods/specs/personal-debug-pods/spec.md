@@ -5,7 +5,7 @@ The system SHALL provide `debugPods.enabled` defaulting to false, `maxLifetimeSe
 
 #### Scenario: Configured catalog
 - **WHEN** an authenticated user opens the enabled debug page with multiple configured entries
-- **THEN** every configured image is listed with its display name, description when supplied, and image reference
+- **THEN** the dropdown lists every configured image by display name and shows the selected image reference and optional description below the form
 
 #### Scenario: Invalid configuration
 - **WHEN** Helm rendering or backend startup receives duplicate IDs, missing image references, empty shell argv, or invalid lifecycle durations
@@ -58,7 +58,11 @@ The backend SHALL derive debug ownership from authenticated provider and stable 
 - **THEN** that installation does not manage or expose the first installation's debug workloads
 
 ### Requirement: Kubernetes-backed personal inventory
-The system SHALL derive personal inventory from Kubernetes rather than process-local launch history and SHALL return namespace, workload/Pod identity when available, image, creation/start times, lifecycle state, deadline information, and available startup/termination diagnostics. Inventory SHALL include owned Jobs whose Pod has not appeared yet and completed workloads until cleanup. The UI SHALL refresh active-page inventory every five seconds and identify stale data or namespace-scoped failures. Hidden namespaces and other owners SHALL NOT contribute entries, counts, or errors.
+KubeKit SHALL list owned Kubernetes Jobs from creation through cleanup, including those awaiting a Pod. It SHALL return namespace, Job and available Pod identity, image, creation/start times, state, deadline and available diagnostics. Hidden namespaces and other owners SHALL contribute no entries, counts or errors. The UI SHALL flag stale or incomplete results and follow the refresh rules in `debug-pods-page`.
+
+#### Scenario: Return to the inventory
+- **WHEN** the user revisits the page within the same authenticated tab and access context
+- **THEN** the last snapshot remains visible until manual refresh or a successful launch or deletion triggers a single refresh
 
 #### Scenario: Image pull failure
 - **WHEN** an owned debug container is waiting with `ImagePullBackOff`

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
+import { DebugContext, DebugData } from "./debugData";
 import { AuthGate, useAuth } from "./Auth";
 import { authFetch } from "./authFetch";
 import { Topology } from "./Topology";
@@ -553,7 +554,7 @@ function App() {
 
 const pages = [
   { href: "#/tests", title: "Verbindungstests", View: App, icon: "M2 12h4l3-7 4 14 3-7h6" },
-  { href: "#/policies", title: "NetworkPolicies", View: Topology, icon: "M12 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM5 15a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm14 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM10.5 8.6l-4 6.8m7-6.8 4 6.8" },
+  // TODO { href: "#/policies", title: "NetworkPolicies", View: Topology, icon: "M12 3a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM5 15a3 3 0 1 0 0 6 3 3 0 1 0 0-6Zm14 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6ZM10.5 8.6l-4 6.8m7-6.8 4 6.8" },
   { href: "#/sealed-secrets", title: "SealedSecrets", View: SealedSecrets, icon: "M6 10h12v11H6zM9 10V6a3 3 0 0 1 6 0v4m-3 5v2" },
   { href: "#/debug-pods", title: "Debug-Pods", View: DebugPods, icon: "M3 5h18v14H3zM7 9l3 3-3 3m6 0h4" },
 ];
@@ -568,6 +569,8 @@ function NavigationIcon({ path }: { path: string }) {
 }
 
 function Shell() {
+  const [debugData] = useState(() => new DebugData());
+  useEffect(() => () => debugData.dispose(), [debugData]);
   const auth = useAuth();
   const [hash, setHash] = useState(window.location.hash);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -658,7 +661,9 @@ function Shell() {
           </div>
         </header>
         <Suspense fallback={<p role="status">{title} wird geladen …</p>}>
-          <View />
+          <DebugContext.Provider value={debugData}>
+            <View />
+          </DebugContext.Provider>
         </Suspense>
       </main>
     </div>

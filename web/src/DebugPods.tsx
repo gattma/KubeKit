@@ -1,28 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { authFetch } from "./authFetch";
 import { useTheme } from "./Theme";
+import { DebugContext, path, type Pod } from "./debugData";
 
-type Image = { id: string; displayName: string; description?: string; image: string };
-type Config = { enabled: boolean; images?: Image[]; maxLifetimeSeconds?: number };
-type Pod = { id: string; namespace: string; pod?: string; image: string; imageId: string; state: string; message?: string; terminal: boolean; expiresAt?: string };
-type Inventory = { items: Pod[]; errors: Record<string, string> };
-type ActionArea = "launch" | "inventory";
 const states: Record<string, string> = { waiting: "Startet", running: "Läuft", completed: "Beendet", failed: "Fehlgeschlagen", expired: "Abgelaufen", terminating: "Wird gelöscht" };
 const stateTones: Record<string, string> = {
   waiting: "warning",
   running: "positive",
   failed: "negative",
 };
-const path = (pod: Pod) => `/api/debug-pods/${encodeURIComponent(pod.namespace)}/${encodeURIComponent(pod.id)}`;
-async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await authFetch(url, init);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Anfrage fehlgeschlagen.");
-  return data;
-}
 function remaining(expiry?: string) {
   if (!expiry) return "Wartet auf Start";
   const s = Math.max(0, Math.ceil((Date.parse(expiry) - Date.now()) / 1000));
@@ -140,104 +129,77 @@ function DebugTerminal({ pod, close }: { pod: Pod; close: () => void }) {
 }
 
 export function DebugPods() {
-  const [config, setConfig] = useState<Config | null>(null);
-  const [namespaces, setNamespaces] = useState<string[]>([]);
-  const [namespace, setNamespace] = useState("");
-  const [imageId, setImageId] = useState("");
-  const [inventory, setInventory] = useState<Inventory>({ items: [], errors: {} });
+  const data = useContext(DebugContext)!;
+  const { config, namespaces, namespace, imageId, inventory, busy, updated, error, actionError } =
+    useSyncExternalStore(data.subscribe, data.snapshot);
   const [selected, setSelected] = useState<Pod | null>(null);
-  const [error, setError] = useState("");
-  const [actionError, setActionError] = useState<{ area: ActionArea; text: string }>();
-  const [busy, setBusy] = useState(false);
-  const [updated, setUpdated] = useState("");
-  const [reload, setReload] = useState(0);
-  const operations = useRef(new Set<AbortController>());
-  useEffect(() => () => { operations.current.forEach(c => c.abort()); }, []);
   useEffect(() => {
-    const controller = new AbortController(); let loading = false;
-    const load = async () => {
-      if (loading) return; loading = true;
-      try {
-        const cfg = await api<Config>("/api/debug-pods/config", { signal: controller.signal });
-        if (controller.signal.aborted) return;
-        setConfig(cfg);
-        if (!cfg.enabled) { setSelected(null); setInventory({ items: [], errors: {} }); setError(""); return; }
-        const [ns, inv] = await Promise.all([
-          api<{ namespaces: string[] }>("/api/namespaces", { signal: controller.signal }),
-          api<Inventory>("/api/debug-pods", { signal: controller.signal }),
-        ]);
-        if (controller.signal.aborted) return;
-        setNamespaces(ns.namespaces); setNamespace(previous => ns.namespaces.includes(previous) ? previous : ns.namespaces[0] || "");
-        setImageId(previous => cfg.images?.some(i => i.id === previous) ? previous : cfg.images?.[0]?.id || "");
-        setInventory(inv); setUpdated(new Date().toLocaleTimeString()); setError("");
-        setSelected(previous => previous ? inv.items.find(p => p.namespace === previous.namespace && p.id === previous.id && p.terminal) || null : null);
-      } catch (e) { if (!controller.signal.aborted) { setError(e instanceof Error ? e.message : "Laden fehlgeschlagen."); setSelected(null); } }
-      finally { loading = false; }
-    };
-    void load(); const timer = window.setInterval(() => void load(), 5000);
-    return () => { controller.abort(); clearInterval(timer); };
-  }, [reload]);
-  // Update the countdown between Kubernetes inventory refreshes.
+    // Skip the discarded StrictMode mount.
+    let active = true;
+    queueMicrotask(() => { if (active) void data.ensureLoaded(); });
+    return () => { active = false; };
+  }, [data]);
+  useEffect(() => {
+    setSelected(previous => previous && !error
+      ? inventory.items.find(p => p.namespace === previous.namespace && p.id === previous.id && p.terminal) ?? null
+      : null);
+  }, [inventory, error]);
   const [, tick] = useState(0);
-  useEffect(() => { const timer = setInterval(() => tick(v => v + 1), 1000); return () => clearInterval(timer); }, []);
-  async function action(area: ActionArea, run: (signal: AbortSignal) => Promise<void>) {
-    const controller = new AbortController();
-    operations.current.add(controller);
-    setBusy(true);
-    setActionError(undefined);
-    try {
-      await run(controller.signal);
-      if (!controller.signal.aborted) setReload(v => v + 1);
-    } catch (e) {
-      if (!controller.signal.aborted)
-        setActionError({ area, text: e instanceof Error ? e.message : "Aktion fehlgeschlagen." });
-    } finally {
-      operations.current.delete(controller);
-      if (!controller.signal.aborted) setBusy(false);
-    }
-  }
+  useEffect(() => {
+    if (!inventory.items.some(p => p.expiresAt)) return;
+    const timer = setInterval(() => tick(v => v + 1), 1000);
+    return () => clearInterval(timer);
+  }, [inventory]);
+  const image = config?.images?.find(item => item.id === imageId);
   return <div className="debug-page">
-    {error && <p className="error" role="alert">{error} {updated && `Angezeigte Daten sind vom letzten erfolgreichen Abruf um ${updated}.`}</p>}
+    <div className="debug-section-heading">
+      <span className="muted" role="status">{updated ? `Zuletzt geladen: ${updated}` : ""}</span>
+      <button className="secondary" disabled={busy} onClick={() => void data.refresh()}>Aktualisieren</button>
+    </div>
+    {error && <p className="error" role="alert">{error} {updated && "Die angezeigten Daten sind veraltet."}</p>}
     {!config && !error && <p role="status">Konfiguration wird geladen …</p>}
     {config && !config.enabled && <p>Debug-Pods sind deaktiviert. Die Funktion kann über das Helm Chart aktiviert werden.</p>}
     {config?.enabled && <>
-      <section className="debug-launch form-layout" aria-label="Debug-Pod starten"><h2>Verfügbare Images</h2>
+      <section className="debug-launch form-layout" aria-label="Debug-Pod starten"><h2>Debug-Pod starten</h2>
         {!config.images?.length && <p>Es sind keine Debug-Images im Helm Chart konfiguriert.</p>}
-        <div className="debug-images">{config.images?.map(image => <label key={image.id} className={`debug-image ${imageId === image.id ? "selected" : ""}`}>
-          <input type="radio" name="debug-image" value={image.id} checked={imageId === image.id} onChange={() => setImageId(image.id)} />
-          <span><strong>{image.displayName}</strong>{image.description && <span>{image.description}</span>}<code>{image.image}</code></span>
-        </label>)}</div>
         <form className="form-row" onSubmit={event => {
           event.preventDefault();
-          void action("launch", async signal => {
-            await api("/api/debug-pods", {
-              method: "POST",
-              signal,
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ namespace, imageId }),
-            });
-          });
+          void data.launch();
         }}>
           <label>
+            <span>Image</span>
+            <select value={imageId} onChange={event => data.select({ imageId: event.target.value })} disabled={busy || !config.images?.length}>
+              {config.images?.map(item => <option key={item.id} value={item.id}>
+                {item.displayName} ({item.id})
+              </option>)}
+            </select>
+          </label>
+          <label>
             <span>Namespace</span>
-            <select value={namespace} onChange={event => setNamespace(event.target.value)} disabled={busy || !namespaces.length}>
+            <select value={namespace} onChange={event => data.select({ namespace: event.target.value })} disabled={busy || !namespaces.length}>
               {namespaces.map(ns => <option key={ns}>{ns}</option>)}
             </select>
           </label>
           <button className="primary" disabled={busy || !!error || !namespace || !imageId}>Debug-Pod starten</button>
         </form>
+        {image && <div className="debug-image-details">
+          {image.description && <span>{image.description}</span>}
+          <code>{image.image}</code>
+        </div>}
         {actionError?.area === "launch" && <p className="error" role="alert">{actionError.text}</p>}
         <p className="muted">Maximale Laufzeit: {Math.round((config.maxLifetimeSeconds || 0) / 60)} Minuten</p>
         {!namespaces.length && <p>Keine konfigurierten Namespaces sind für deinen Zugang verfügbar.</p>}
       </section>
-      <section className="debug-inventory" aria-label="Meine Debug-Pods"><div className="debug-section-heading"><h2>Meine Debug-Pods</h2><button className="secondary" onClick={() => setReload(v => v + 1)}>Aktualisieren</button></div>
-        {updated && <p className="muted">Zuletzt geladen: {updated} · automatische Aktualisierung alle 5 Sekunden</p>}
+      <section className="debug-inventory" aria-label="Meine Debug-Pods">
+        <h2>Meine Debug-Pods</h2>
+        {inventory.items.some(p => p.state === "waiting" || p.state === "terminating") &&
+          <p className="muted">Wähle „Aktualisieren“, um den aktuellen Stand beim Starten oder Löschen zu sehen.</p>}
         {Object.entries(inventory.errors).map(([ns, message]) => <p key={ns} role="alert" className="error">{ns}: {message} Die Übersicht ist unvollständig.</p>)}
         {!inventory.items.length && <p>Keine eigenen Debug-Pods gefunden.</p>}
         {!!inventory.items.length && <div className="debug-table-scroll"><table className="debug-table"><thead><tr><th>Namespace / Pod</th><th>Image</th><th>Status</th><th>Restlaufzeit</th><th>Aktionen</th></tr></thead><tbody>
           {inventory.items.map(pod => <tr key={`${pod.namespace}/${pod.id}`}><td><strong>{pod.namespace}</strong><code>{pod.pod || pod.id}</code></td><td><strong>{pod.imageId}</strong><code>{pod.image}</code></td><td><span className={`status ${stateTones[pod.state] || "neutral"}`}>{states[pod.state] || pod.state}</span>{pod.message && <small>{pod.message}</small>}</td><td>{["completed", "failed", "expired"].includes(pod.state) ? "Beendet" : remaining(pod.expiresAt)}</td><td><div className="debug-actions">
-            <button className="secondary" disabled={!!error || !pod.terminal || (!!pod.expiresAt && Date.parse(pod.expiresAt) <= Date.now())} onClick={() => setSelected(pod)}>Terminal</button>
-            <button className="secondary" disabled={busy || !!error || pod.state === "terminating"} onClick={() => void action("inventory", async signal => {
+            <button className="secondary" disabled={busy || !!error || !pod.terminal || (!!pod.expiresAt && Date.parse(pod.expiresAt) <= Date.now())} onClick={() => setSelected(pod)}>Terminal</button>
+            <button className="secondary" disabled={busy || !!error || pod.state === "terminating"} onClick={() => void data.action("inventory", async signal => {
               const response = await authFetch(path(pod), { method: "DELETE", signal });
               if (!response.ok && response.status !== 404) throw new Error("Debug-Pod konnte nicht gelöscht werden.");
               if (!signal.aborted) setSelected(current => current?.id === pod.id && current.namespace === pod.namespace ? null : current);

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +18,9 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	ktesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/remotecommand"
 )
@@ -257,5 +261,120 @@ func TestDebugDisabledNoKubernetesAccess(t *testing.T) {
 	}
 	if len(a.Client.(*fake.Clientset).Actions()) != 0 {
 		t.Fatal("disabled touched Kubernetes")
+	}
+}
+
+func TestDebugInventoryReviews(t *testing.T) {
+	for _, mode := range []string{"local", "denied", "unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			a, auth := debugTestApp(t)
+			auth.openshift = mockOpenShift{}
+			provider := "openshift"
+			if mode == "local" {
+				provider = "local"
+			}
+			a.review = func(_ context.Context, _ loginSession, ns string, p accessPermission) (bool, error) {
+				if mode == "local" || p != permListJobs {
+					t.Error("unexpected review", p)
+				}
+				if mode == "unavailable" && ns == "team-b" {
+					return false, errors.New("private")
+				}
+				return ns == "team-a", nil
+			}
+			w := debugRequest(a, auth, debugSession(t, auth, provider, "alice"), "GET", "/api/debug-pods", "")
+			actions := a.Client.(*fake.Clientset).Actions()
+			if mode == "unavailable" {
+				if w.Code != 503 || len(actions) != 0 || strings.Contains(w.Body.String(), "private") {
+					t.Fatal(w.Code, w.Body.String(), actions)
+				}
+				return
+			}
+			if w.Code != 200 || len(actions) == 0 {
+				t.Fatal(w.Code, w.Body.String())
+			}
+			if mode == "denied" && (len(actions) != 1 || actions[0].GetNamespace() != "team-a") {
+				t.Fatal(actions)
+			}
+			if mode == "local" && len(actions) != 2 {
+				t.Fatal(actions)
+			}
+		})
+	}
+}
+
+func TestDebugInventorySharedLimit(t *testing.T) {
+	a, _ := debugTestApp(t)
+	for i := range 16 {
+		a.Namespaces = append(a.Namespaces, fmt.Sprintf("ns-%d", i))
+	}
+	started := make(chan struct{}, 64)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	a.Debug.inventoryClient = kubernetes.NewForConfigOrDie(&rest.Config{Host: server.URL, QPS: -1})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	done := make(chan struct{}, 2)
+	for range 2 {
+		go func() {
+			a.Debug.inventory(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/", nil))
+			done <- struct{}{}
+		}()
+	}
+	for range 8 {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("missing concurrent calls")
+		}
+	}
+	select {
+	case <-started:
+		t.Fatal("shared limit exceeded")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	for range 2 {
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("did not cancel")
+		}
+	}
+	if len(started) != 0 || len(a.Debug.inventorySlots) != 0 {
+		t.Fatal("work continued after cancellation")
+	}
+}
+
+func TestDebugInventoryPartialResults(t *testing.T) {
+	a, auth := debugTestApp(t)
+	cookie := debugSession(t, auth, "local", "alice")
+	seedDebug(t, a, "local", "alice", "first", "team-a", true)
+	seedDebug(t, a, "local", "alice", "second", "team-b", true)
+	a.Namespaces = append(a.Namespaces, "team-c")
+	a.Client.(*fake.Clientset).PrependReactor("list", "*", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() == "team-c" || action.GetNamespace() == "team-b" && action.GetResource().Resource == "pods" {
+			return true, nil, errors.New("internal")
+		}
+		return false, nil, nil
+	})
+	w := debugRequest(a, auth, cookie, "GET", "/api/debug-pods", "")
+	var got struct {
+		Items  []DebugPod
+		Errors map[string]string
+	}
+	if json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Items) != 2 || len(got.Errors) != 2 || got.Errors["team-b"] == "" || got.Errors["team-c"] == "" || strings.Contains(w.Body.String(), "internal") {
+		t.Fatal(w.Body.String())
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	w = httptest.NewRecorder()
+	a.Debug.inventory(w, httptest.NewRequestWithContext(ctx, "GET", "/", nil))
+	got.Errors = nil
+	if json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Errors) != 3 {
+		t.Fatal(w.Body.String())
 	}
 }
