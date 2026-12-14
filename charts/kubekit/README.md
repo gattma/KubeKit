@@ -103,6 +103,7 @@ The full set of defaults is in [values.yaml](values.yaml).
 | `auth.openshift.*` | Disabled | OpenShift OAuth, including the OAuth server origin, allowed groups, optional CA trust, and opt-in PKCE. |
 | `debugPods.*` | Disabled | Approved image catalog, lifetime, cleanup retention, and debug image pull secrets. |
 | `sealedSecrets.*` | Disabled | SealedSecrets editor and the namespace where the controller stores its keys. |
+| `topology.isovalentEgressGatewayRBAC` | `false` | Grants the backend ServiceAccount cluster-wide list access to Isovalent Egress Gateway policies. |
 
 ## Connection-test targets and labels
 
@@ -111,6 +112,12 @@ Connection tests reject URLs whose host is on a fixed blocklist: cloud metadata 
 A probe label is accepted only if a Pod in the source namespace that KubeKit did not create has the same key and value, or if its key matches `probeLabels.allowedKeyPatterns`. Service-mesh labels (`sidecar.istio.io/*`, `istio.io/*`, `istio-injection`, `linkerd.io/*`, `kuma.io/*`, `consul.hashicorp.com/*`) also require a matching pattern. Probe Pods carry a readiness gate that is never satisfied, so they never receive Service traffic.
 
 ## Optional features
+
+### Isovalent Egress Gateway topology
+
+The outgoing NetworkPolicies graph discovers the cluster-scoped `IsovalentEgressGatewayPolicy` API at `isovalent.com/v1`. Set `topology.isovalentEgressGatewayRBAC=true` to grant the backend ServiceAccount `list` on `isovalentegressgatewaypolicies.isovalent.com`, or grant this permission separately.
+
+OpenShift users also need their own cluster-wide `list` permission on that resource, in addition to their existing namespace-level topology permissions. The graph evaluates configured routes for the selected source namespace. The routes describe gateway routing and the Kubernetes NetworkPolicy verdicts describe traffic permissions.
 
 ### OpenShift login
 

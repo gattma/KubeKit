@@ -762,6 +762,18 @@ footer {
 :is(.graph-edge, .arrow-tip).empty {
   color: var(--neutral);
 }
+.gateway-route {
+  color: var(--accent);
+}
+.graph-edge.gateway-route .edge-line {
+  stroke-dasharray: 10 4 2 4 2 4;
+}
+.graph-node.gateway-destination {
+  cursor: default;
+}
+.gateway-destination rect {
+  stroke-dasharray: 4 3;
+}
 .edge-line,
 .arrow-tip {
   stroke: currentColor;

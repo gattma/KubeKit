@@ -2,10 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	core "k8s.io/api/core/v1"
 	networking "k8s.io/api/networking/v1"
@@ -14,7 +19,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
 )
 
@@ -161,8 +168,53 @@ func TestTopologySemantics(t *testing.T) {
 			if len(got.Pairs) > 0 && len(got.Pairs[0].Ingress.Reasons) == 0 {
 				t.Fatal("missing explanation")
 			}
+			compareTopologySummary(t, a, b, tc.protocol, tc.port)
 		})
 	}
+}
+
+func compareTopologySummary(t *testing.T, a, b namespaceSnapshot, protocol core.Protocol, port int32) {
+	t.Helper()
+	for _, direction := range [][2]namespaceSnapshot{{a, b}, {b, a}} {
+		src, dst := direction[0], direction[1]
+		full := evaluateConnection(src, dst, protocol, port)
+		summary := evaluatePreparedConnection(context.Background(),
+			prepareTopologyNamespace(src, protocol, port, false),
+			prepareTopologyNamespace(dst, protocol, port, false), protocol, port, false)
+		if summary.connectionSummary != full.connectionSummary || summary.Pairs != nil {
+			t.Fatalf("unexpected summary %+v, full counts %+v", summary, full.connectionSummary)
+		}
+	}
+}
+
+func evaluateConnection(src, dst namespaceSnapshot, protocol core.Protocol, port int32) namespaceConnection {
+	return evaluatePreparedConnection(context.Background(),
+		prepareTopologyNamespace(src, protocol, port, true),
+		prepareTopologyNamespace(dst, protocol, port, true),
+		protocol, port, true)
+}
+
+func TestTopologySummaryGroupsNamedPortsAndHostNetwork(t *testing.T) {
+	a, b := snapshot("a"), snapshot("b")
+	a.pods = append(a.pods, pod("replica", a.pods[0].Labels))
+	b.pods = append(b.pods, pod("replica", b.pods[0].Labels), pod("other-port", b.pods[0].Labels))
+	b.pods[2].Spec.Containers[0].Ports[0].ContainerPort = 445
+	b.policies = []networking.NetworkPolicy{ingress("named", nil, []networking.NetworkPolicyPort{{Port: ptr(intstr.FromString("https"))}})}
+	prepared := prepareTopologyNamespace(b, core.ProtocolTCP, 443, false)
+	if len(prepared.groups) != 2 || prepared.groups[0].weight != 2 {
+		t.Fatalf("unexpected groups %+v", prepared.groups)
+	}
+	full := evaluateConnection(a, b, core.ProtocolTCP, 443)
+	if full.Status != "partial" || full.Allowed != 4 || full.Blocked != 2 {
+		t.Fatalf("unexpected pod-pair counts %+v", full.connectionSummary)
+	}
+	compareTopologySummary(t, a, b, core.ProtocolTCP, 443)
+	b.pods[2].Spec.HostNetwork = true
+	full = evaluateConnection(a, b, core.ProtocolTCP, 443)
+	if full.Status != "unknown" || full.Allowed != 4 || full.Unknown != 2 {
+		t.Fatalf("unexpected host network verdict %+v", full.connectionSummary)
+	}
+	compareTopologySummary(t, a, b, core.ProtocolTCP, 443)
 }
 func TestPolicyTypeDefaults(t *testing.T) {
 	p := networking.NetworkPolicy{}
@@ -237,5 +289,204 @@ func TestTopologyDirectionAndCounts(t *testing.T) {
 	reverse := evaluateConnection(b, a, core.ProtocolTCP, 443)
 	if forward.Blocked != 1 || reverse.Allowed != 1 || reflect.DeepEqual(forward, reverse) {
 		t.Fatal(forward, reverse)
+	}
+}
+
+func TestTopologySummaryAPI(t *testing.T) {
+	a := testApp(t)
+	client := fake.NewSimpleClientset(
+		&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-a"}},
+		&core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "team-b"}},
+	)
+	a.Client = client
+	h := a.Handler(t.TempDir())
+	for _, tc := range []struct {
+		query, namespace, direction string
+		code                        int
+	}{
+		{"", "team-a", "outgoing", 200},
+		{"&namespace=team-b&direction=incoming&protocol=udp&port=53", "team-b", "incoming", 200},
+		{"&namespace=outsider", "", "", 404},
+		{"&direction=sideways", "", "", 400},
+		{"&protocol=icmp", "", "", 400},
+		{"&port=99999", "", "", 400},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/api/network-policy-topology?view=summary"+tc.query, nil))
+		if w.Code != tc.code {
+			t.Fatal(tc.query, w.Code, w.Body.String())
+		}
+		if w.Code != 200 {
+			continue
+		}
+		var summary topologySummary
+		if err := json.Unmarshal(w.Body.Bytes(), &summary); err != nil {
+			t.Fatal(err)
+		}
+		if summary.Namespace != tc.namespace || summary.Direction != tc.direction || len(summary.Connections) != 1 ||
+			summary.Connections[0].Source != "team-a" || summary.Connections[0].Target != "team-b" ||
+			strings.Contains(w.Body.String(), `"pairs"`) {
+			t.Fatal(w.Body.String())
+		}
+		if tc.direction == "incoming" && (summary.Protocol != core.ProtocolUDP || summary.Port != 53) {
+			t.Fatal("wrong protocol or port", summary)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/api/network-policy-topology", nil))
+	if strings.Count(w.Body.String(), `"pairs":[]`) != 2 {
+		t.Fatal("legacy response changed", w.Body.String())
+	}
+}
+
+func TestTopologySummaryOmitsUnauthorizedNamespaces(t *testing.T) {
+	a := testApp(t)
+	a.Namespaces = append(a.Namespaces, "hidden")
+	a.review = func(_ context.Context, _ loginSession, namespace string, _ accessPermission) (bool, error) {
+		return namespace == "team-b", nil
+	}
+	req := httptest.NewRequest("GET", "/api/network-policy-topology?view=summary", nil)
+	session := loginSession{Username: "user", Provider: "openshift", projects: []string{"team-a", "team-b"}}
+	req = req.WithContext(context.WithValue(req.Context(), accessContextKey{}, session))
+	h := a.Handler(t.TempDir())
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"namespace":"team-b"`) ||
+		strings.Contains(w.Body.String(), "team-a") || strings.Contains(w.Body.String(), "hidden") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	for _, action := range a.Client.(*fake.Clientset).Actions() {
+		if action.GetNamespace() != "" && action.GetNamespace() != "team-b" {
+			t.Fatal("accessed hidden namespace", action)
+		}
+		if get, ok := action.(clienttesting.GetAction); ok && get.GetName() != "team-b" {
+			t.Fatal("read hidden labels", action)
+		}
+	}
+	a.accessCache = newAccessCache()
+	a.review = func(context.Context, loginSession, string, accessPermission) (bool, error) {
+		return false, errors.New("private review error")
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 503 || !strings.Contains(w.Body.String(), errAccessUnavailable.Error()) ||
+		strings.Contains(w.Body.String(), "team-") || strings.Contains(w.Body.String(), "private review") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
+
+func TestTopologySummaryBoundsClusterWork(t *testing.T) {
+	a := testApp(t)
+	for i := range topologyConcurrency * 2 {
+		a.Namespaces = append(a.Namespaces, fmt.Sprintf("ns-%02d", i))
+	}
+	started := make(chan struct{}, len(a.Namespaces)*2)
+	stopped := make(chan struct{}, len(a.Namespaces)*2)
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-r.Context().Done()
+		stopped <- struct{}{}
+	}))
+	defer server.Close()
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Client = client
+	h := a.Handler(t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	completed := make(chan struct{}, 2)
+	for range 2 {
+		go func() {
+			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/network-policy-topology?view=summary", nil).WithContext(ctx))
+			completed <- struct{}{}
+		}()
+	}
+	deadline := time.After(3 * time.Second)
+	for range topologyConcurrency {
+		select {
+		case <-started:
+		case <-deadline:
+			t.Fatal("expected concurrent namespace requests")
+		}
+	}
+	select {
+	case <-started:
+		t.Fatal("concurrent graph requests exceeded the shared limit")
+	case <-time.After(30 * time.Millisecond):
+	}
+	cancel()
+	for range 2 {
+		select {
+		case <-completed:
+		case <-deadline:
+			t.Fatal("request did not return on cancellation")
+		}
+	}
+	for range topologyConcurrency {
+		select {
+		case <-stopped:
+		case <-deadline:
+			t.Fatal("cluster request did not cancel")
+		}
+	}
+	if len(started) != 0 {
+		t.Fatal("queued namespace requests ran after cancellation")
+	}
+}
+
+func TestTopologyDetailRechecksAccess(t *testing.T) {
+	a := testApp(t)
+	now := time.Now()
+	a.accessCache.now = func() time.Time { return now }
+	objects := []runtime.Object{}
+	for _, ns := range a.Namespaces {
+		p := pod(ns+"-web", nil)
+		p.Namespace = ns
+		objects = append(objects, &core.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, &p)
+	}
+	client := fake.NewSimpleClientset(objects...)
+	a.Client = client
+	a.review = allowAllAccess
+	h := a.Handler(t.TempDir())
+	session := loginSession{Username: "user", Provider: "openshift", projects: []string{"team-a", "team-b"}}
+	request := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/network-policy-topology"+query, nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), accessContextKey{}, session)))
+		return w
+	}
+	if w := request("?view=summary"); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	const detail = "/details?source=team-a&target=team-b"
+	w := request(detail)
+	var result topologyDetail
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if w.Code != 200 || result.ObservedAt.IsZero() || len(result.Pairs) != 1 ||
+		result.Pairs[0].Source != "team-a-web" || len(result.Pairs[0].Ingress.Reasons) == 0 || len(result.Pairs[0].Egress.Reasons) == 0 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	client.ClearActions()
+	now = now.Add(authorizationLifetime)
+	a.review = func(_ context.Context, _ loginSession, namespace string, _ accessPermission) (bool, error) {
+		return namespace != "team-b", nil
+	}
+	for _, path := range []string{detail, "/details?source=team-a&target=outside"} {
+		w = request(path)
+		if w.Code != 404 || strings.Contains(w.Body.String(), "-web") {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	now = now.Add(authorizationLifetime)
+	a.review = func(context.Context, loginSession, string, accessPermission) (bool, error) {
+		return false, errors.New("private error")
+	}
+	w = request(detail)
+	if w.Code != 503 || strings.Contains(w.Body.String(), "private error") || len(client.Actions()) != 0 {
+		t.Fatal(w.Code, w.Body.String(), client.Actions())
 	}
 }

@@ -53,6 +53,9 @@ type App struct {
 	SealedEnabled           bool
 	SealedOperatorNamespace string
 	SealedClient            dynamic.Interface
+	topologySlots           chan struct{}
+	topologyClient          kubernetes.Interface
+	topologyReview          accessReviewFunc
 	sealedMetadata          metadata.Interface
 	sealedSummaryFallback   dynamic.Interface
 	sealedSummaryReview     accessReviewFunc
@@ -91,7 +94,7 @@ func New(ctx context.Context, client kubernetes.Interface, namespaces []string, 
 		}
 	}
 	sort.Strings(clean)
-	return &App{Client: client, Namespaces: clean, Image: image, ClusterDomain: domain, results: map[string]Result{}, ctx: ctx, accessCache: newAccessCache()}, nil
+	return &App{Client: client, Namespaces: clean, Image: image, ClusterDomain: domain, results: map[string]Result{}, ctx: ctx, accessCache: newAccessCache(), topologySlots: make(chan struct{}, topologyConcurrency)}, nil
 }
 func (a *App) allowed(n string) bool {
 	for _, v := range a.Namespaces {
@@ -313,6 +316,8 @@ func (a *App) Handler(static string) http.Handler {
 	mux.HandleFunc("GET /api/sealed-secrets/keys", a.sealedPrivateKeys)
 	mux.HandleFunc("GET /api/sealed-secrets/{namespace}/{name}", a.sealedDetail)
 	mux.HandleFunc("GET /api/network-policy-topology", a.topologyHandler)
+	mux.HandleFunc("GET /api/network-policy-topology/details", a.topologyDetailHandler)
+	mux.HandleFunc("GET /api/network-policy-topology/gateways", a.topologyGatewayHandler)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /api/namespaces", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]interface{}{"namespaces": a.requestNamespaces(r), "clusterDomain": a.ClusterDomain})

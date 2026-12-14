@@ -1,0 +1,29 @@
+[
+  {
+    "apiVersion": "isovalent.com/v1",
+    "kind": "IsovalentEgressGatewayPolicy",
+    "metadata": {"name": "example-route"},
+    "spec": {
+      "selectors": [
+        {"namespaceSelector": {"matchLabels": {"team": "visible"}}, "podSelector": {"matchExpressions": [{"key": "app", "operator": "In", "values": ["client"]}]}},
+        {"namespaceSelector": {"matchLabels": {"team": "hidden-example"}}}
+      ],
+      "destinationCIDRs": ["198.51.100.0/24"],
+      "excludedCIDRs": ["198.51.100.0/26"],
+      "egressGroups": [{"nodeSelector": {"matchLabels": {"example.org/gateway": "true"}}, "egressIP": "192.0.2.1", "maxGatewayNodes": 1}],
+      "azAffinity": "localPriority"
+    }
+  },
+  {
+    "apiVersion": "isovalent.com/v1",
+    "kind": "IsovalentEgressGatewayPolicy",
+    "metadata": {"name": "example-overlap"},
+    "spec": {
+      "selectors": [{"podSelector": {"matchLabels": {"app": "client"}}}],
+      "destinationCIDRs": ["198.51.100.64/26"],
+      "excludedCIDRs": ["198.51.100.96/27"],
+      "egressGroups": [{"nodeSelector": {}, "interface": "eth0"}],
+      "egressCIDRs": ["192.0.2.16/28"]
+    }
+  }
+]

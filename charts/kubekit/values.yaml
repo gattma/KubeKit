@@ -1,6 +1,6 @@
 image:
-  repository: kubekit
-  tag: "0.1.0"
+  repository: ghcr.io/gattma/kubekit
+  tag: ""
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 allowedNamespaces: []
@@ -11,6 +11,9 @@ clusterDomain: cluster.local
 #   allowedKeyPatterns: ["policy.liwest.at/egressip", "policy.liwest.at/*"]
 probeLabels:
   allowedKeyPatterns: []
+topology:
+  # Grant the backend cluster-wide list access to Isovalent Egress Gateway policies.
+  isovalentEgressGatewayRBAC: false
 debugPods:
   enabled: false
   maxLifetimeSeconds: 7200

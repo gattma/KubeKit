@@ -2,19 +2,23 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	core "k8s.io/api/core/v1"
 	networking "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/flowcontrol"
 )
 
 type topologyNamespace struct {
@@ -33,14 +37,17 @@ type podConnection struct {
 	Egress  policyDecision `json:"egress"`
 	Ingress policyDecision `json:"ingress"`
 }
+type connectionSummary struct {
+	Source  string `json:"source"`
+	Target  string `json:"target"`
+	Status  string `json:"status"`
+	Allowed int    `json:"allowed"`
+	Blocked int    `json:"blocked"`
+	Unknown int    `json:"unknown"`
+}
 type namespaceConnection struct {
-	Source  string          `json:"source"`
-	Target  string          `json:"target"`
-	Status  string          `json:"status"`
-	Allowed int             `json:"allowed"`
-	Blocked int             `json:"blocked"`
-	Unknown int             `json:"unknown"`
-	Pairs   []podConnection `json:"pairs"`
+	connectionSummary
+	Pairs []podConnection `json:"pairs"`
 }
 type topology struct {
 	ObservedAt  time.Time             `json:"observedAt"`
@@ -57,218 +64,6 @@ type namespaceSnapshot struct {
 	errors   []string
 }
 
-// truth implements a conservative three-valued evaluation: an explicit match
-// wins over an unresolved alternative, while a definite rejection gates a rule.
-type truth int
-
-const (
-	no truth = iota
-	yes
-	unsure
-)
-
-func either(a, b truth) truth {
-	if a == yes || b == yes {
-		return yes
-	}
-	if a == unsure || b == unsure {
-		return unsure
-	}
-	return no
-}
-func both(a, b truth) truth {
-	if a == no || b == no {
-		return no
-	}
-	if a == unsure || b == unsure {
-		return unsure
-	}
-	return yes
-}
-func matches(sel *metav1.LabelSelector, values map[string]string) truth {
-	s, err := metav1.LabelSelectorAsSelector(sel)
-	if err != nil {
-		return unsure
-	}
-	if s.Matches(labels.Set(values)) {
-		return yes
-	}
-	return no
-}
-func portMatch(ports []networking.NetworkPolicyPort, destination core.Pod, protocol core.Protocol, port int32) truth {
-	if len(ports) == 0 {
-		return yes
-	}
-	result := no
-	for _, p := range ports {
-		proto := core.ProtocolTCP
-		if p.Protocol != nil {
-			proto = *p.Protocol
-		}
-		if proto != protocol {
-			continue
-		}
-		if p.Port == nil {
-			return yes
-		}
-		if p.Port.Type == intstr.Int {
-			end := p.Port.IntVal
-			if p.EndPort != nil {
-				end = *p.EndPort
-			}
-			if port >= p.Port.IntVal && port <= end {
-				return yes
-			}
-			continue
-		}
-		for _, c := range destination.Spec.Containers {
-			for _, cp := range c.Ports {
-				cpProto := cp.Protocol
-				if cpProto == "" {
-					cpProto = core.ProtocolTCP
-				}
-				if cp.Name == p.Port.StrVal && cpProto == protocol && cp.ContainerPort == port {
-					result = yes
-				}
-			}
-		}
-	}
-	return result
-}
-func peerMatch(peers []networking.NetworkPolicyPeer, policyNS string, remoteNS namespaceSnapshot, remote core.Pod) truth {
-	if len(peers) == 0 {
-		return yes
-	}
-	result := no
-	for _, p := range peers {
-		// Pod addresses can be translated before/after policy enforcement, depending
-		// on the CNI and Service routing. IP blocks cannot prove a pod-pair verdict.
-		if p.IPBlock != nil {
-			result = either(result, unsure)
-			continue
-		}
-		nsMatch := yes
-		if p.NamespaceSelector != nil {
-			nsMatch = matches(p.NamespaceSelector, remoteNS.labels)
-		} else if p.PodSelector != nil && policyNS != remoteNS.name {
-			nsMatch = no
-		}
-		podMatch := yes
-		if p.PodSelector != nil {
-			podMatch = matches(p.PodSelector, remote.Labels)
-		}
-		result = either(result, both(nsMatch, podMatch))
-	}
-	return result
-}
-func policyApplies(p networking.NetworkPolicy, egress bool) bool {
-	types := p.Spec.PolicyTypes
-	if len(types) == 0 {
-		if !egress {
-			return true
-		}
-		return len(p.Spec.Egress) > 0
-	}
-	for _, t := range types {
-		if egress && t == networking.PolicyTypeEgress || !egress && t == networking.PolicyTypeIngress {
-			return true
-		}
-	}
-	return false
-}
-func evaluateDirection(localNS, remoteNS namespaceSnapshot, local, remote, destination core.Pod, egress bool, protocol core.Protocol, port int32) policyDecision {
-	if local.Spec.HostNetwork || remote.Spec.HostNetwork {
-		return policyDecision{"unknown", []string{"hostNetwork-Verkehr ist vom Netzwerkprovider abhängig."}}
-	}
-	isolated := false
-	allowed := no
-	reasons := []string{}
-	for _, p := range localNS.policies {
-		if !policyApplies(p, egress) {
-			continue
-		}
-		selected := matches(&p.Spec.PodSelector, local.Labels)
-		if selected == no {
-			continue
-		}
-		if selected == unsure {
-			return policyDecision{"unknown", []string{"Ungültiger Pod-Selektor in " + localNS.name + "/" + p.Name}}
-		}
-		isolated = true
-		policyResult := no
-		if egress {
-			for _, rule := range p.Spec.Egress {
-				policyResult = either(policyResult, both(portMatch(rule.Ports, destination, protocol, port), peerMatch(rule.To, localNS.name, remoteNS, remote)))
-			}
-		} else {
-			for _, rule := range p.Spec.Ingress {
-				policyResult = either(policyResult, both(portMatch(rule.Ports, destination, protocol, port), peerMatch(rule.From, localNS.name, remoteNS, remote)))
-			}
-		}
-		allowed = either(allowed, policyResult)
-		description := "keine passende Freigabe"
-		if policyResult == yes {
-			description = "passende Freigabe"
-		}
-		if policyResult == unsure {
-			description = "Freigabe nicht eindeutig bewertbar (z. B. ipBlock/NAT)"
-		}
-		reasons = append(reasons, localNS.name+"/"+p.Name+": "+description)
-	}
-	if !isolated {
-		return policyDecision{"allowed", []string{"Keine isolierende NetworkPolicy selektiert diesen Pod in dieser Richtung."}}
-	}
-	status := "blocked"
-	if allowed == yes {
-		status = "allowed"
-	}
-	if allowed == unsure {
-		status = "unknown"
-	}
-	return policyDecision{status, reasons}
-}
-func evaluateConnection(src, dst namespaceSnapshot, protocol core.Protocol, port int32) namespaceConnection {
-	c := namespaceConnection{Source: src.name, Target: dst.name, Pairs: []podConnection{}}
-	if len(src.errors) > 0 || len(dst.errors) > 0 {
-		c.Status = "unknown"
-		return c
-	}
-	if len(src.pods) == 0 || len(dst.pods) == 0 {
-		c.Status = "empty"
-		return c
-	}
-	for _, s := range src.pods {
-		for _, d := range dst.pods {
-			e := evaluateDirection(src, dst, s, d, d, true, protocol, port)
-			i := evaluateDirection(dst, src, d, s, d, false, protocol, port)
-			status := "allowed"
-			if e.Status == "blocked" || i.Status == "blocked" {
-				status = "blocked"
-			} else if e.Status == "unknown" || i.Status == "unknown" {
-				status = "unknown"
-			}
-			switch status {
-			case "allowed":
-				c.Allowed++
-			case "blocked":
-				c.Blocked++
-			case "unknown":
-				c.Unknown++
-			}
-			c.Pairs = append(c.Pairs, podConnection{s.Name, d.Name, status, e, i})
-		}
-	}
-	c.Status = "allowed"
-	if c.Unknown > 0 {
-		c.Status = "unknown"
-	} else if c.Allowed > 0 && c.Blocked > 0 {
-		c.Status = "partial"
-	} else if c.Blocked > 0 {
-		c.Status = "blocked"
-	}
-	return c
-}
-
 // loadTopology collects only the given, already authorized namespaces.
 func (a *App) loadTopology(ctx context.Context, namespaces []string, protocol core.Protocol, port int32) topology {
 	snapshots := make([]namespaceSnapshot, len(namespaces))
@@ -281,63 +76,95 @@ func (a *App) loadTopology(ctx context.Context, namespaces []string, protocol co
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			s := namespaceSnapshot{name: name, errors: []string{}}
-			n, err := a.Client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
-			if err != nil {
-				s.errors = append(s.errors, "Namespace-Labels: "+err.Error())
-			} else {
-				s.labels = n.Labels
-			}
-			pods, err := a.Client.CoreV1().Pods(name).List(ctx, metav1.ListOptions{})
-			if err != nil {
-				s.errors = append(s.errors, "Pods: "+err.Error())
-			} else {
-				for _, p := range pods.Items {
-					if p.DeletionTimestamp == nil && p.Status.Phase != core.PodSucceeded && p.Status.Phase != core.PodFailed {
-						s.pods = append(s.pods, p)
-					}
-				}
-			}
-			policies, err := a.Client.NetworkingV1().NetworkPolicies(name).List(ctx, metav1.ListOptions{})
-			if err != nil {
-				s.errors = append(s.errors, "NetworkPolicies: "+err.Error())
-			} else {
-				s.policies = policies.Items
-			}
-			sort.Slice(s.pods, func(i, j int) bool { return s.pods[i].Name < s.pods[j].Name })
-			sort.Slice(s.policies, func(i, j int) bool { return s.policies[i].Name < s.policies[j].Name })
-			snapshots[index] = s
+			snapshots[index] = readTopologyNamespace(ctx, a.Client, name)
 		}(index, name)
 	}
 	wg.Wait()
 	result := topology{ObservedAt: time.Now().UTC(), Protocol: protocol, Port: port, Namespaces: []topologyNamespace{}, Connections: []namespaceConnection{}}
-	for _, s := range snapshots {
+	prepared := make([]preparedTopologyNamespace, len(snapshots))
+	for i, s := range snapshots {
 		result.Namespaces = append(result.Namespaces, topologyNamespace{s.name, len(s.pods), s.errors})
-		for _, d := range snapshots {
+		prepared[i] = prepareTopologyNamespace(s, protocol, port, true)
+	}
+	for _, s := range prepared {
+		for _, d := range prepared {
+			if ctx.Err() != nil {
+				return result
+			}
 			if s.name != d.name {
-				result.Connections = append(result.Connections, evaluateConnection(s, d, protocol, port))
+				result.Connections = append(result.Connections, evaluatePreparedConnection(ctx, s, d, protocol, port, true))
 			}
 		}
 	}
 	return result
 }
-func (a *App) topologyHandler(w http.ResponseWriter, r *http.Request) {
+func topologyPodActive(p core.Pod) bool {
+	return p.DeletionTimestamp == nil && p.Status.Phase != core.PodSucceeded && p.Status.Phase != core.PodFailed
+}
+
+func readTopologyNamespace(ctx context.Context, client kubernetes.Interface, name string) namespaceSnapshot {
+	s := namespaceSnapshot{name: name, errors: []string{}}
+	n, err := client.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		s.errors = append(s.errors, "Namespace-Labels: "+err.Error())
+	} else {
+		s.labels = n.Labels
+	}
+	if ctx.Err() != nil {
+		return s
+	}
+	pods, err := client.CoreV1().Pods(name).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		s.errors = append(s.errors, "Pods: "+err.Error())
+	} else {
+		for _, p := range pods.Items {
+			if topologyPodActive(p) {
+				s.pods = append(s.pods, p)
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return s
+	}
+	policies, err := client.NetworkingV1().NetworkPolicies(name).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		s.errors = append(s.errors, "NetworkPolicies: "+err.Error())
+	} else {
+		s.policies = policies.Items
+	}
+	sort.Slice(s.pods, func(i, j int) bool { return s.pods[i].Name < s.pods[j].Name })
+	sort.Slice(s.policies, func(i, j int) bool { return s.policies[i].Name < s.policies[j].Name })
+	return s
+}
+
+func topologyQuery(r *http.Request) (core.Protocol, int32, error) {
 	protocol := core.Protocol(strings.ToUpper(r.URL.Query().Get("protocol")))
 	if protocol == "" {
 		protocol = core.ProtocolTCP
 	}
 	if protocol != core.ProtocolTCP && protocol != core.ProtocolUDP && protocol != core.ProtocolSCTP {
-		fail(w, 400, "protocol must be TCP, UDP or SCTP")
-		return
+		return "", 0, errors.New("protocol must be TCP, UDP or SCTP")
 	}
 	port := int64(443)
 	if value := r.URL.Query().Get("port"); value != "" {
 		var err error
 		port, err = strconv.ParseInt(value, 10, 32)
 		if err != nil || port < 1 || port > 65535 {
-			fail(w, 400, "port must be between 1 and 65535")
-			return
+			return "", 0, errors.New("port must be between 1 and 65535")
 		}
+	}
+	return protocol, int32(port), nil
+}
+
+func (a *App) topologyHandler(w http.ResponseWriter, r *http.Request) {
+	protocol, port, err := topologyQuery(r)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	if r.URL.Query().Get("view") == "summary" {
+		a.topologySummaryHandler(w, r, protocol, port)
+		return
 	}
 	namespaces, err := a.authorizedNamespaces(r, permListPods, permListNetworkPolicies)
 	if err != nil {
@@ -346,7 +173,7 @@ func (a *App) topologyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	result := a.loadTopology(ctx, namespaces, protocol, int32(port))
+	result := a.loadTopology(ctx, namespaces, protocol, port)
 	if r.Context().Err() != nil {
 		return
 	}
@@ -355,4 +182,224 @@ func (a *App) topologyHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, result)
+}
+
+const topologyConcurrency = 8
+const topologyRequestTimeout = 20 * time.Second
+
+var topologyPermissions = []accessPermission{permListPods, permListNetworkPolicies}
+
+type topologySummary struct {
+	ObservedAt  time.Time           `json:"observedAt"`
+	Protocol    core.Protocol       `json:"protocol"`
+	Port        int32               `json:"port"`
+	Namespace   string              `json:"namespace"`
+	Direction   string              `json:"direction"`
+	Namespaces  []topologyNamespace `json:"namespaces"`
+	Connections []connectionSummary `json:"connections"`
+}
+
+func (a *App) ConfigureTopology(cfg *rest.Config) error {
+	cfg = rest.CopyConfig(cfg)
+	// Share a bounded rate across reads and reviews for overlapping graph requests.
+	cfg.RateLimiter = flowcontrol.NewTokenBucketRateLimiter(40, topologyConcurrency)
+	client, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return err
+	}
+	a.topologyClient = client
+	a.topologyReview = subjectAccessReview(client.AuthorizationV1().SubjectAccessReviews())
+	return nil
+}
+
+func (a *App) topologyReader() kubernetes.Interface {
+	if a.topologyClient != nil {
+		return a.topologyClient
+	}
+	return a.Client
+}
+
+func (a *App) topologySummaryHandler(w http.ResponseWriter, r *http.Request, protocol core.Protocol, port int32) {
+	direction := r.URL.Query().Get("direction")
+	if direction == "" {
+		direction = "outgoing"
+	}
+	if direction != "outgoing" && direction != "incoming" {
+		fail(w, 400, "direction must be outgoing or incoming")
+		return
+	}
+	focus := r.URL.Query().Get("namespace")
+	namespaces := a.requestNamespaces(r)
+	if focus != "" && !slices.Contains(namespaces, focus) {
+		fail(w, 404, "namespace not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), topologyRequestTimeout)
+	defer cancel()
+	snapshots, err := a.topologySnapshots(r.WithContext(ctx), namespaces, true)
+	if topologyFailed(w, r, err) {
+		return
+	}
+
+	result := topologySummary{
+		ObservedAt: time.Now().UTC(), Protocol: protocol, Port: port, Direction: direction,
+		Namespaces: []topologyNamespace{}, Connections: []connectionSummary{},
+	}
+	for _, snapshot := range snapshots {
+		result.Namespaces = append(result.Namespaces, topologyNamespace{snapshot.name, len(snapshot.pods), snapshot.errors})
+	}
+	if len(snapshots) > 0 && focus == "" {
+		focus = snapshots[0].name
+	}
+	result.Namespace = focus
+	if focus != "" {
+		focalIndex := slices.IndexFunc(snapshots, func(s namespaceSnapshot) bool { return s.name == focus })
+		if focalIndex == -1 {
+			fail(w, 404, "namespace not found")
+			return
+		}
+		focal := prepareTopologyNamespace(snapshots[focalIndex], protocol, port, false)
+		for i, snapshot := range snapshots {
+			if ctx.Err() != nil {
+				break
+			}
+			if i == focalIndex {
+				continue
+			}
+			peer := prepareTopologyNamespace(snapshot, protocol, port, false)
+			source, target := focal, peer
+			if direction == "incoming" {
+				source, target = peer, focal
+			}
+			edge := evaluatePreparedConnection(ctx, source, target, protocol, port, false)
+			result.Connections = append(result.Connections, edge.connectionSummary)
+		}
+	}
+	if !topologyFailed(w, r, ctx.Err()) {
+		respond(w, 200, result)
+	}
+}
+
+func topologyFailed(w http.ResponseWriter, r *http.Request, err error) bool {
+	if r.Context().Err() != nil {
+		return true
+	}
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, errAccessUnavailable) {
+		fail(w, 503, errAccessUnavailable.Error())
+	} else {
+		fail(w, http.StatusGatewayTimeout, "topology snapshot timed out")
+	}
+	return true
+}
+
+type topologyDetail struct {
+	ObservedAt time.Time `json:"observedAt"`
+	namespaceConnection
+}
+
+func (a *App) topologyDetailHandler(w http.ResponseWriter, r *http.Request) {
+	protocol, port, err := topologyQuery(r)
+	if err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+	source, target := r.URL.Query().Get("source"), r.URL.Query().Get("target")
+	if source == "" || target == "" || source == target {
+		fail(w, 400, "source and target must be distinct namespaces")
+		return
+	}
+	visible := a.requestNamespaces(r)
+	if !slices.Contains(visible, source) || !slices.Contains(visible, target) {
+		fail(w, 404, "connection not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), topologyRequestTimeout)
+	defer cancel()
+	names := []string{source, target}
+	for _, name := range names {
+		_, allowed, err := a.reviewAccessWith(r.WithContext(ctx), a.topologyReview, name, topologyPermissions...)
+		if topologyFailed(w, r, err) {
+			return
+		}
+		if !allowed {
+			fail(w, 404, "connection not found")
+			return
+		}
+	}
+	snapshots, err := a.topologySnapshots(r.WithContext(ctx), names, false)
+	if topologyFailed(w, r, err) {
+		return
+	}
+	connection := evaluatePreparedConnection(ctx,
+		prepareTopologyNamespace(snapshots[0], protocol, port, true),
+		prepareTopologyNamespace(snapshots[1], protocol, port, true),
+		protocol, port, true)
+	if !topologyFailed(w, r, ctx.Err()) {
+		respond(w, 200, topologyDetail{time.Now().UTC(), connection})
+	}
+}
+
+// topologySnapshots bounds both active work across requests and workers per request.
+func (a *App) topologySnapshots(r *http.Request, names []string, review bool) ([]namespaceSnapshot, error) {
+	ctx, cancel := context.WithCancelCause(r.Context())
+	defer cancel(nil)
+	r = r.WithContext(ctx)
+	session, _ := ctx.Value(accessContextKey{}).(loginSession)
+	review = review && session.Provider == "openshift"
+	type snapshotResult struct {
+		reviewed bool
+		snapshot namespaceSnapshot
+	}
+	results := make([]snapshotResult, len(names))
+	var index atomic.Int64
+	var workers sync.WaitGroup
+	for range min(len(names), topologyConcurrency) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for ctx.Err() == nil {
+				i := int(index.Add(1)) - 1
+				if i >= len(names) {
+					return
+				}
+				select {
+				case a.topologySlots <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				func() {
+					defer func() { <-a.topologySlots }()
+					if ctx.Err() != nil {
+						return
+					}
+					if review {
+						_, allowed, err := a.reviewAccessWith(r, a.topologyReview, names[i], topologyPermissions...)
+						if err != nil {
+							cancel(errAccessUnavailable)
+							return
+						}
+						results[i].reviewed = true
+						if !allowed {
+							return
+						}
+					}
+					results[i].snapshot = readTopologyNamespace(ctx, a.topologyReader(), names[i])
+				}()
+			}
+		}()
+	}
+	workers.Wait()
+	snapshots := make([]namespaceSnapshot, 0, len(results))
+	for _, result := range results {
+		if review && !result.reviewed {
+			return nil, errAccessUnavailable
+		}
+		if result.snapshot.name != "" {
+			snapshots = append(snapshots, result.snapshot)
+		}
+	}
+	return snapshots, context.Cause(ctx)
 }
