@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.4](https://github.com/gattma/KubeKit/compare/v0.2.3...v0.2.4) (2026-12-14)
+
+
+### Features
+
+* improve network graph view ([68d0c93](https://github.com/gattma/KubeKit/commit/68d0c93c0344004da889b6dff98a94d782b20786))
+
 ## [0.2.3](https://github.com/gattma/KubeKit/compare/v0.2.2...v0.2.3) (2026-12-09)
 
 
