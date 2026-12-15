@@ -537,7 +537,7 @@ footer {
   z-index: 1;
   inset-block-start: 0;
   block-size: 100dvh;
-  overflow: auto;
+  overflow: visible;
   padding: 1.75rem 1rem;
   border-inline-end: 1px solid var(--border);
   background: var(--surface-subtle);
@@ -551,17 +551,44 @@ footer {
 }
 .dashboard-collapse {
   display: flex;
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-start: 50%;
+  z-index: 2;
   align-items: center;
   justify-content: center;
-  inline-size: var(--control-height);
-  margin: 0 0 0.75rem auto;
-  padding: 0.5rem;
+  inline-size: 2rem;
+  block-size: 2rem;
+  margin: 0;
+  padding: 0.375rem;
+  border-radius: 999px;
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  box-shadow: 0 6px 16px rgb(23 47 58 / 14%);
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
+  transform: translate(50%, -50%);
+}
+.dashboard-collapse:hover:not(:disabled) {
+  border-color: var(--control-border);
+  background: var(--surface-subtle);
+  color: var(--accent);
+  box-shadow: 0 10px 24px rgb(23 47 58 / 18%);
+  transform: translate(50%, -50%) scale(1.03);
+}
+.dashboard-collapse:focus-visible {
+  transform: translate(50%, -50%) scale(1.03);
 }
 .dashboard-nav svg,
 .dashboard-collapse svg {
   flex: none;
-  inline-size: 1.125rem;
-  block-size: 1.125rem;
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
 }
 .dashboard-nav {
   display: grid;
@@ -621,9 +648,6 @@ footer {
   }
   [data-nav-collapsed="true"] .dashboard-sidebar .brand span {
     display: none;
-  }
-  [data-nav-collapsed="true"] .dashboard-collapse {
-    margin-inline: auto;
   }
   [data-nav-collapsed="true"] .dashboard-nav a {
     position: relative;
