@@ -2,6 +2,16 @@ apiVersion: v1
 entries:
   kubekit:
   - apiVersion: v2
+    appVersion: 0.2.7
+    created: "2026-12-17T15:19:51.95308457Z"
+    description: Namespace-based HTTP diagnostics for Kubernetes and OpenShift
+    digest: 4bcac1bc9db57f4a4f98b3cbc34b4b4f3a1a147fca2fc2405da99290bed8d5fb
+    name: kubekit
+    type: application
+    urls:
+    - https://github.com/gattma/KubeKit/releases/download/kubekit-0.2.7/kubekit-0.2.7.tgz
+    version: 0.2.7
+  - apiVersion: v2
     appVersion: 0.2.6
     created: "2026-12-15T07:27:56.052153965Z"
     description: Namespace-based HTTP diagnostics for Kubernetes and OpenShift
@@ -91,4 +101,4 @@ entries:
     urls:
     - https://github.com/gattma/KubeKit/releases/download/kubekit-0.1.1/kubekit-0.1.1.tgz
     version: 0.1.1
-generated: "2026-12-15T07:27:56.052198359Z"
+generated: "2026-12-17T15:19:51.953127981Z"
