@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.7](https://github.com/gattma/KubeKit/compare/v0.2.6...v0.2.7) (2026-12-17)
+
+
+### Features
+
+* introduce admin groups ([86648cb](https://github.com/gattma/KubeKit/commit/86648cb7f0a9760c499e539483ef9e9f59124173))
+
 ## [0.2.6](https://github.com/gattma/KubeKit/compare/v0.2.5...v0.2.6) (2026-12-14)
 
 
