@@ -33,6 +33,7 @@ type loginSession struct {
 	accessToken string
 	groups      []string // OpenShift groups, used for SubjectAccessReviews
 	projects    []string
+	admin       bool // verified OpenShift adminGroups member
 	verifiedAt  time.Time
 	refresh     *sessionRefresh
 	revoked     chan struct{}
@@ -130,7 +131,7 @@ func (a *Auth) sameOrigin(r *http.Request) bool {
 	return r.Header.Get("Sec-Fetch-Site") != "cross-site" && r.Header.Get("Origin") == scheme+"://"+r.Host
 }
 func (a *Auth) sessionJSON(w http.ResponseWriter, session loginSession) {
-	respond(w, http.StatusOK, map[string]any{"username": session.Username, "provider": session.Provider, "expiresAt": session.ExpiresAt, "canDecrypt": session.Provider == "local", "accessVersion": session.accessVersion()})
+	respond(w, http.StatusOK, map[string]any{"username": session.Username, "provider": session.Provider, "expiresAt": session.ExpiresAt, "canDecrypt": session.privileged(), "accessVersion": session.accessVersion()})
 }
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	if !a.sameOrigin(r) {
@@ -311,14 +312,24 @@ func (s loginSession) accessVersion() string {
 	// Hash sorted project names rather than expose the complete OpenShift list.
 	data, _ := json.Marshal(struct {
 		Provider, ID     string
+		Admin            bool
 		Groups, Projects []string
-	}{s.Provider, s.UserID, s.groups, s.projects})
+	}{s.Provider, s.UserID, s.privileged(), s.groups, s.projects})
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
 }
+
+// privileged sessions are local administrators and verified OpenShift admins.
+func (s loginSession) privileged() bool {
+	return s.Provider == "local" || (s.Provider == "openshift" && s.admin)
+}
+
+// needsReview is true for ordinary OpenShift users, who must hold personal RBAC.
+func (s loginSession) needsReview() bool { return s.Provider == "openshift" && !s.admin }
+
 func (a *App) requestNamespaces(r *http.Request) []string {
 	s, ok := r.Context().Value(accessContextKey{}).(loginSession)
-	if !ok || s.Provider == "local" {
+	if !ok || s.privileged() {
 		return append([]string{}, a.Namespaces...)
 	}
 	projects := make(map[string]bool, len(s.projects))

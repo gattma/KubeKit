@@ -133,9 +133,13 @@ auth:
     oauthURL: https://oauth-openshift.apps.example.org
     allowedGroups:
       - kubekit-users
+    adminGroups:
+      - kubekit-admins
 ```
 
-With these values the chart creates an edge-terminated Route for `kubekit.apps.example.org` and registers `https://kubekit.apps.example.org/api/auth/openshift/callback` on the OAuth service account. Users need membership in an allowed group and can access the intersection of their visible OpenShift projects and `allowedNamespaces`.
+With these values the chart creates an edge-terminated Route for `kubekit.apps.example.org` and registers `https://kubekit.apps.example.org/api/auth/openshift/callback` on the OAuth service account. Users need membership in an allowed or admin group and can access the intersection of their visible OpenShift projects and `allowedNamespaces`.
+
+Members of `auth.openshift.adminGroups` (optional, no need to repeat them in `allowedGroups`) take precedence: they may use all enabled KubeKit features in every namespace of `allowedNamespaces` without personal project visibility or RBAC permissions, like the local administrator. Debug pods stay personal, so admins only see and use their own. Admins may also retrieve the SealedSecrets controller private keys, which are not limited to `allowedNamespaces`: list only trusted key custodians. Role changes apply within 60 seconds, but previously disclosed keys cannot be recalled. To roll back, remove `adminGroups` (keep `allowedGroups` non-empty while OpenShift login is enabled) and roll out all replicas before reverting to an older chart.
 
 Within those namespaces, every action is checked with a Kubernetes `SubjectAccessReview` for the signed-in user. The application service account still performs the action, but only if the user holds the equivalent permission in that namespace:
 

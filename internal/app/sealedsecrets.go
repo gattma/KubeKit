@@ -117,7 +117,7 @@ func (a *App) sealedInventorySummary(w http.ResponseWriter, r *http.Request) {
 	}
 	session, _ := r.Context().Value(accessContextKey{}).(loginSession)
 	for index, ns := range results {
-		if session.Provider == "openshift" && !ns.reviewed {
+		if session.needsReview() && !ns.reviewed {
 			fail(w, 503, errAccessUnavailable.Error())
 			return
 		}
@@ -323,8 +323,8 @@ func (a *App) sealedCertificates(w http.ResponseWriter, r *http.Request) {
 }
 func (a *App) sealedPrivateKeys(w http.ResponseWriter, r *http.Request) {
 	s, ok := r.Context().Value(accessContextKey{}).(loginSession)
-	if !ok || s.Provider != "local" {
-		fail(w, 403, "local administrator session required")
+	if !ok || !s.privileged() {
+		fail(w, 403, "administrator session required")
 		return
 	}
 	secrets, ok := a.readControllerSecrets(w, r)

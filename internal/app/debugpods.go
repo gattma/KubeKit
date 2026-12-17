@@ -323,7 +323,7 @@ func (d *DebugService) parallelNamespaces(ctx context.Context, names []string, w
 func (d *DebugService) inventoryNamespaces(r *http.Request) ([]string, error) {
 	names := d.app.requestNamespaces(r)
 	s, _ := r.Context().Value(accessContextKey{}).(loginSession)
-	if s.Provider != "openshift" {
+	if !s.needsReview() {
 		return names, nil
 	}
 	ctx, cancel := context.WithCancel(r.Context())

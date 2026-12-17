@@ -140,7 +140,7 @@ func (a *App) reviewAccess(r *http.Request, namespace string, permissions ...acc
 
 func (a *App) reviewAccessWith(r *http.Request, review accessReviewFunc, namespace string, permissions ...accessPermission) (accessPermission, bool, error) {
 	s, ok := r.Context().Value(accessContextKey{}).(loginSession)
-	if !ok || s.Provider != "openshift" {
+	if !ok || !s.needsReview() {
 		return accessPermission{}, true, nil
 	}
 	if a.accessCache == nil || a.Client == nil || s.Username == "" {

@@ -9,8 +9,9 @@
 {{- range $name, $value := dict "publicURL" .Values.auth.openshift.publicURL "oauthURL" $os.oauthURL }}
 {{- if not (regexMatch `^https://[^/?#@[:space:]]+/?$` $value) }}{{ fail (printf "auth.openshift.%s must be an HTTPS origin" $name) }}{{ end }}
 {{- end }}
-{{- if not $os.allowedGroups }}{{ fail "auth.openshift.allowedGroups must contain at least one group" }}{{ end }}
+{{- if not (concat ($os.allowedGroups | default list) ($os.adminGroups | default list)) }}{{ fail "auth.openshift.allowedGroups or auth.openshift.adminGroups must contain at least one group" }}{{ end }}
 {{- range $os.allowedGroups }}{{ if not (trim .) }}{{ fail "auth.openshift.allowedGroups cannot contain empty groups" }}{{ end }}{{ end }}
+{{- range ($os.adminGroups | default list) }}{{ if not (trim .) }}{{ fail "auth.openshift.adminGroups cannot contain empty groups" }}{{ end }}{{ end }}
 {{- end }}
 {{- if not .Values.allowedNamespaces }}
 {{- fail "allowedNamespaces must contain at least one existing namespace" }}
@@ -84,7 +85,9 @@ spec:
             - name: AUTH_OPENSHIFT_CLIENT_ID
               value: {{ tpl $os.clientID . | quote }}
             - name: AUTH_OPENSHIFT_ALLOWED_GROUPS
-              value: {{ $os.allowedGroups | toJson | quote }}
+              value: {{ $os.allowedGroups | default list | toJson | quote }}
+            - name: AUTH_OPENSHIFT_ADMIN_GROUPS
+              value: {{ $os.adminGroups | default list | toJson | quote }}
             - name: AUTH_OPENSHIFT_PKCE
               value: {{ $os.pkce | quote }}
             {{- if $os.caSecret }}

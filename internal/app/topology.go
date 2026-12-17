@@ -348,7 +348,7 @@ func (a *App) topologySnapshots(r *http.Request, names []string, review bool) ([
 	defer cancel(nil)
 	r = r.WithContext(ctx)
 	session, _ := ctx.Value(accessContextKey{}).(loginSession)
-	review = review && session.Provider == "openshift"
+	review = review && session.needsReview()
 	type snapshotResult struct {
 		reviewed bool
 		snapshot namespaceSnapshot

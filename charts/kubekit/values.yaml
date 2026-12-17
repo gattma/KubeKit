@@ -58,7 +58,13 @@ auth:
     oauthURL: ""
     publicURL: ""
     clientID: "system:serviceaccount:{{ .Release.Namespace }}:kubekit-oauth"
+    # Groups admitted with the user's own OpenShift RBAC and project visibility.
     allowedGroups: []
+    # Groups with full KubeKit admin rights in all allowedNamespaces, without
+    # personal RBAC checks. They need not be listed in allowedGroups and may
+    # retrieve SealedSecrets controller private keys, which are not limited to
+    # allowedNamespaces: list only trusted key custodians. Own debug pods only.
+    adminGroups: []
     # Enable only after verifying S256 support on the target OpenShift version.
     pkce: false
     caSecret: ""

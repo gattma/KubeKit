@@ -32,7 +32,7 @@ var errVerification = errors.New("OpenShift verification unavailable")
 
 type OpenShiftConfig struct {
 	PublicURL, OAuthURL, ClientID, ClientSecret, CAFile string
-	AllowedGroups                                       []string
+	AllowedGroups, AdminGroups                          []string
 	PKCE                                                bool
 }
 
@@ -61,6 +61,11 @@ func OpenShiftConfigFromEnv() (*OpenShiftConfig, error) {
 	if err = json.Unmarshal([]byte(os.Getenv("AUTH_OPENSHIFT_ALLOWED_GROUPS")), &c.AllowedGroups); err != nil {
 		return nil, errors.New("AUTH_OPENSHIFT_ALLOWED_GROUPS must be a JSON string array")
 	}
+	if raw := strings.TrimSpace(os.Getenv("AUTH_OPENSHIFT_ADMIN_GROUPS")); raw != "" {
+		if err = json.Unmarshal([]byte(raw), &c.AdminGroups); err != nil {
+			return nil, errors.New("AUTH_OPENSHIFT_ADMIN_GROUPS must be a JSON string array")
+		}
+	}
 	secret, err := os.ReadFile(Env("AUTH_OPENSHIFT_CLIENT_SECRET_FILE", "/etc/kubekit/openshift/clientSecret"))
 	if err != nil {
 		return nil, errors.New("OpenShift client secret file is required")
@@ -73,6 +78,7 @@ type openShiftIdentity struct {
 	ID, Username string
 	Groups       []string
 	Projects     []string
+	Admin        bool
 }
 type openShiftProvider interface {
 	AuthURL(state, verifier string) string
@@ -80,11 +86,11 @@ type openShiftProvider interface {
 	Identity(context.Context, string) (openShiftIdentity, error)
 }
 type openShiftClient struct {
-	oauth              oauth2.Config
-	oauthHTTP, apiHTTP *http.Client
-	apiURL             string
-	groups             map[string]bool
-	pkce               bool
+	oauth               oauth2.Config
+	oauthHTTP, apiHTTP  *http.Client
+	apiURL              string
+	groups, adminGroups map[string]bool
+	pkce                bool
 }
 
 // ConfigureOpenShift uses the user's token for identity/projects, never the pod's
@@ -104,15 +110,21 @@ func (a *Auth) ConfigureOpenShift(c *OpenShiftConfig, cluster *rest.Config) erro
 	if err != nil {
 		return errors.New("invalid OpenShift oauthURL: " + err.Error())
 	}
-	if strings.TrimSpace(c.ClientID) == "" || strings.TrimSpace(c.ClientSecret) == "" || len(c.AllowedGroups) == 0 {
-		return errors.New("OpenShift clientID, client secret and allowedGroups are required")
+	if strings.TrimSpace(c.ClientID) == "" || strings.TrimSpace(c.ClientSecret) == "" || len(c.AllowedGroups)+len(c.AdminGroups) == 0 {
+		return errors.New("OpenShift clientID, client secret and at least one allowedGroups or adminGroups entry are required")
 	}
-	groups := map[string]bool{}
+	groups, adminGroups := map[string]bool{}, map[string]bool{}
 	for _, g := range c.AllowedGroups {
 		if strings.TrimSpace(g) == "" {
 			return errors.New("OpenShift allowedGroups cannot contain empty groups")
 		}
 		groups[g] = true
+	}
+	for _, g := range c.AdminGroups {
+		if strings.TrimSpace(g) == "" {
+			return errors.New("OpenShift adminGroups cannot contain empty groups")
+		}
+		adminGroups[g] = true
 	}
 	pool, err := x509.SystemCertPool()
 	if err != nil {
@@ -146,7 +158,7 @@ func (a *Auth) ConfigureOpenShift(c *OpenShiftConfig, cluster *rest.Config) erro
 	a.openshift = &openShiftClient{
 		oauth:     oauth2.Config{ClientID: c.ClientID, ClientSecret: c.ClientSecret, RedirectURL: public + "/api/auth/openshift/callback", Scopes: []string{"user:info", "user:list-projects"}, Endpoint: oauth2.Endpoint{AuthURL: issuer + "/oauth/authorize", TokenURL: issuer + "/oauth/token", AuthStyle: oauth2.AuthStyleInParams}},
 		oauthHTTP: &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: noRedirect},
-		apiHTTP:   &http.Client{Transport: apiTransport, Timeout: 15 * time.Second, CheckRedirect: noRedirect}, apiURL: api, groups: groups, pkce: c.PKCE,
+		apiHTTP:   &http.Client{Transport: apiTransport, Timeout: 15 * time.Second, CheckRedirect: noRedirect}, apiURL: api, groups: groups, adminGroups: adminGroups, pkce: c.PKCE,
 	}
 	a.transactions = make(map[[32]byte]oauthTransaction)
 	return nil
@@ -197,8 +209,11 @@ func (c *openShiftClient) Identity(ctx context.Context, token string) (openShift
 	if err := c.get(ctx, "/apis/user.openshift.io/v1/users/~", token, &user); err != nil {
 		return openShiftIdentity{}, err
 	}
-	admitted := false
+	admitted, admin := false, false
 	for _, group := range user.Groups {
+		if c.adminGroups[group] {
+			admitted, admin = true, true
+		}
 		if c.groups[group] {
 			admitted = true
 		}
@@ -208,7 +223,10 @@ func (c *openShiftClient) Identity(ctx context.Context, token string) (openShift
 	}
 	groups := append([]string{}, user.Groups...)
 	sort.Strings(groups)
-	identity := openShiftIdentity{ID: user.Metadata.UID, Username: user.Metadata.Name, Groups: groups, Projects: []string{}}
+	identity := openShiftIdentity{ID: user.Metadata.UID, Username: user.Metadata.Name, Groups: groups, Projects: []string{}, Admin: admin}
+	if admin {
+		return identity, nil
+	}
 	continuation := ""
 	seen := map[string]bool{}
 	for page := 0; page < 1000; page++ {
@@ -365,7 +383,7 @@ func (a *Auth) openShiftCallback(w http.ResponseWriter, r *http.Request) {
 		failure()
 		return
 	}
-	s := loginSession{ExpiresAt: expiry, created: now, Provider: "openshift", Username: identity.Username, UserID: identity.ID, accessToken: token.AccessToken, groups: identity.Groups, projects: identity.Projects, verifiedAt: verifiedAt, refresh: &sessionRefresh{}}
+	s := loginSession{ExpiresAt: expiry, created: now, Provider: "openshift", Username: identity.Username, UserID: identity.ID, accessToken: token.AccessToken, groups: identity.Groups, projects: identity.Projects, admin: identity.Admin, verifiedAt: verifiedAt, refresh: &sessionRefresh{}}
 	if err := a.issueSession(w, r, s); err != nil {
 		failure()
 		return
@@ -419,7 +437,7 @@ func (a *Auth) authorizedSession(r *http.Request) (loginSession, int) {
 	if !ok || current.refresh != s.refresh || !a.now().Before(current.ExpiresAt) {
 		return loginSession{}, 401
 	}
-	s.projects, s.groups, s.Username, s.verifiedAt = identity.Projects, identity.Groups, identity.Username, verifiedAt
+	s.projects, s.groups, s.admin, s.Username, s.verifiedAt = identity.Projects, identity.Groups, identity.Admin, identity.Username, verifiedAt
 	s.refresh.failedStatus = 0
 	a.sessions[key] = s
 	return s, 200
