@@ -1,14 +1,14 @@
 name: Release Charts
 
 on:
-  push:
+  pull_request:
+    types:
+      - closed
     branches:
       - main
-    paths:
-      - charts/**
-
 jobs:
   release:
+    if: github.event.pull_request.merged == true
     permissions:
       contents: write
     runs-on: ubuntu-latest
